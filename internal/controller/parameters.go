@@ -61,10 +61,17 @@ type destinationParameters struct {
 	// (https://otlp.example.com:4317); for http/protobuf it is the base URL
 	// the exporter appends /v1/metrics to.
 	Endpoint string `json:"endpoint"`
+	// LogsEndpoint is the OTLP receiver base URL for logs. Empty uses Endpoint.
+	LogsEndpoint string `json:"logsEndpoint,omitempty"`
 	// Protocol is grpc (default) or http/protobuf.
 	Protocol Protocol `json:"protocol,omitempty"`
+	// LogsProtocol is the transport for LogsEndpoint. Empty uses Protocol.
+	LogsProtocol Protocol `json:"logsProtocol,omitempty"`
 	// Headers are extra, non-secret request headers (e.g. a tenant id).
 	Headers map[string]string `json:"headers,omitempty"`
+	// LogsHeaders are extra, non-secret request headers for the logs endpoint.
+	// Empty uses Headers.
+	LogsHeaders map[string]string `json:"logsHeaders,omitempty"`
 	// APIKeyHeader is the header the APIKey credential is sent in
 	// (e.g. x-honeycomb-team, DD-API-KEY).
 	APIKeyHeader string `json:"apiKeyHeader,omitempty"`
@@ -91,20 +98,28 @@ func (p destinationParameters) validate() error {
 	if p.Protocol != ProtocolGRPC && p.Protocol != ProtocolHTTP {
 		return fmt.Errorf("protocol %q is not grpc or http/protobuf", p.Protocol)
 	}
+	if p.LogsProtocol != "" && p.LogsProtocol != ProtocolGRPC && p.LogsProtocol != ProtocolHTTP {
+		return fmt.Errorf("logsProtocol %q is not grpc or http/protobuf", p.LogsProtocol)
+	}
 	if p.Endpoint == "" {
 		return errors.New("endpoint is required")
 	}
-	u, err := url.Parse(p.Endpoint)
-	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
-		return fmt.Errorf("endpoint %q is not an http:// or https:// URL", p.Endpoint)
+	if err := validateEndpoint("endpoint", p.Endpoint, p.Protocol); err != nil {
+		return err
+	}
+	if p.LogsEndpoint != "" {
+		if err := validateEndpoint("logsEndpoint", p.LogsEndpoint, p.effectiveLogsProtocol()); err != nil {
+			return err
+		}
 	}
 	if !slices.Contains([]string{"", "gzip", "zstd", "none"}, p.Compression) {
 		return fmt.Errorf("compression %q is not gzip, zstd or none", p.Compression)
 	}
-	for _, k := range slices.Sorted(maps.Keys(p.Headers)) {
-		if http.CanonicalHeaderKey(k) == "Authorization" {
-			return errors.New("headers: Authorization comes from the authentication mode, not from parameters")
-		}
+	if err := validateHeaders("headers", p.Headers); err != nil {
+		return err
+	}
+	if err := validateHeaders("logsHeaders", p.LogsHeaders); err != nil {
+		return err
 	}
 	if p.Interval != "" {
 		if _, err := model.ParseDuration(p.Interval); err != nil {
@@ -114,8 +129,57 @@ func (p destinationParameters) validate() error {
 	return nil
 }
 
+func validateEndpoint(name, endpoint string, protocol Protocol) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return fmt.Errorf("%s %q is not an http:// or https:// URL", name, endpoint)
+	}
+	if protocol == ProtocolGRPC && (u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "") {
+		return fmt.Errorf("%s %q includes a path, query or fragment that grpc endpoints do not support", name, endpoint)
+	}
+	return nil
+}
+
+func validateHeaders(name string, headers map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(headers)) {
+		if http.CanonicalHeaderKey(k) == "Authorization" {
+			return fmt.Errorf("%s: Authorization comes from the authentication mode, not from parameters", name)
+		}
+	}
+	return nil
+}
+
 // insecureTransport reports whether the endpoint is plaintext.
 func (p destinationParameters) insecureTransport() bool {
-	u, err := url.Parse(p.Endpoint)
+	return endpointIsInsecure(p.Endpoint)
+}
+
+func (p destinationParameters) logsInsecureTransport() bool {
+	return endpointIsInsecure(p.effectiveLogsEndpoint())
+}
+
+func (p destinationParameters) effectiveLogsEndpoint() string {
+	if p.LogsEndpoint != "" {
+		return p.LogsEndpoint
+	}
+	return p.Endpoint
+}
+
+func (p destinationParameters) effectiveLogsProtocol() Protocol {
+	if p.LogsProtocol != "" {
+		return p.LogsProtocol
+	}
+	return p.Protocol
+}
+
+func (p destinationParameters) effectiveLogsHeaders() map[string]string {
+	if p.LogsHeaders != nil {
+		return p.LogsHeaders
+	}
+	return p.Headers
+}
+
+func endpointIsInsecure(endpoint string) bool {
+	u, err := url.Parse(endpoint)
 	return err == nil && u.Scheme == schemeHTTP
 }

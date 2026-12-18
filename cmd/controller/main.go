@@ -38,7 +38,7 @@ import (
 )
 
 func main() {
-	var metricsAddr, probeAddr, controllerName, taClusterRole, collectorImage string
+	var metricsAddr, probeAddr, controllerName, taClusterRole, logAgentClusterRole, collectorImage string
 	var leaderElect, taMTLS bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "Metrics endpoint bind address ('0' disables it).")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Health probe endpoint bind address.")
@@ -47,6 +47,8 @@ func main() {
 		"Controller name this controller claims MonitoringClasses by: it serves every class whose spec.controllerName equals it.")
 	flag.StringVar(&taClusterRole, "target-allocator-cluster-role", "monitoring-otel-target-allocator",
 		"ClusterRole bound, in each destination's namespace, to the target allocator of the destination's collector.")
+	flag.StringVar(&logAgentClusterRole, "log-agent-cluster-role", "monitoring-otel-log-agent",
+		"ClusterRole bound, in each destination's namespace, to the node log agents of the destination's collector.")
 	flag.StringVar(&collectorImage, "collector-image", "", "Collector image; empty uses the OpenTelemetry Operator default.")
 	flag.BoolVar(&taMTLS, "target-allocator-mtls", true,
 		"Secure the target allocator to collector link with cert-manager issued mTLS, so scrape credentials and CAs referenced by PodMonitors reach the collector.")
@@ -82,6 +84,7 @@ func main() {
 	if err := controller.Setup(mgr, controller.Options{
 		ControllerName:             controllerName,
 		TargetAllocatorClusterRole: taClusterRole,
+		LogAgentClusterRole:        logAgentClusterRole,
 		CollectorImage:             collectorImage,
 		TargetAllocatorMTLS:        taMTLS,
 	}); err != nil {

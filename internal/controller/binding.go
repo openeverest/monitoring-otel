@@ -81,8 +81,8 @@ func bindingClass(b *monitoringv1alpha1.MonitoringBinding) string {
 
 // render brings the binding's PodMonitors in line with the Instance's
 // sources and returns the Configured reason and message. Inputs that cannot
-// be rendered keep the live PodMonitors; an Instance that publishes no
-// metrics endpoints loses them all.
+// be rendered keep the live PodMonitors; an Instance that publishes neither
+// metrics endpoints nor log streams loses them all.
 func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.MonitoringBinding) (monitoringv1alpha1.ConfiguredReason, string, error) {
 	in, dst, err := r.cc.Resolve(ctx, b)
 	if apierrors.IsNotFound(err) {
@@ -107,10 +107,20 @@ func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.Mo
 	if err != nil {
 		return monitoringv1alpha1.ReasonApplyFailed, fmt.Sprintf("%v; retrying in %s", err, applyRetryInterval), nil
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && len(sources.Logs) == 0 {
 		return monitoringv1alpha1.ReasonEndpointNotServing, fmt.Sprintf("Instance %s publishes no metrics endpoints", in.Name), nil
 	}
-	return monitoringv1alpha1.ReasonConfigured, "PodMonitors " + strings.Join(names, ", "), nil
+	configured := make([]string, 0, 2)
+	if len(names) > 0 {
+		configured = append(configured, "PodMonitors "+strings.Join(names, ", "))
+	}
+	if len(sources.Logs) > 0 {
+		configured = append(configured, fmt.Sprintf("%d log stream", len(sources.Logs)))
+		if len(sources.Logs) > 1 {
+			configured[len(configured)-1] += "s"
+		}
+	}
+	return monitoringv1alpha1.ReasonConfigured, strings.Join(configured, "; "), nil
 }
 
 // applyPodMonitors writes the rendered PodMonitors, deletes the binding's

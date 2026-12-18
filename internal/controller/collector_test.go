@@ -115,6 +115,29 @@ func TestCollectorForPlaintextHTTPWithAPIKey(t *testing.T) {
 	assert.False(t, mtls)
 }
 
+func TestCollectorForSeparateLogsEndpoint(t *testing.T) {
+	t.Parallel()
+	dst := testDestination(`{
+		"endpoint":"https://metrics.example.com:4317",
+		"logsEndpoint":"http://victoria-logs.victoria:9428/insert/opentelemetry",
+		"logsProtocol":"http/protobuf"
+	}`)
+
+	obj := renderCollector(t, dst, collectorOptions{})
+
+	assert.Equal(t, "metrics.example.com:4317",
+		nested(t, obj, "spec", "config", "exporters", "otlp/destination", "endpoint"))
+	assert.Equal(t, map[string]any{
+		"endpoint":    "http://victoria-logs.victoria:9428/insert/opentelemetry",
+		"compression": "gzip",
+		"tls":         map[string]any{"insecure": true},
+	}, nested(t, obj, "spec", "config", "exporters", "otlphttp/logs"))
+	assert.Equal(t, []any{"otlp/logs"}, nested(t, obj, "spec", "config", "service", "pipelines", "logs", "receivers"))
+	assert.Equal(t, []any{"otlphttp/logs"}, nested(t, obj, "spec", "config", "service", "pipelines", "logs", "exporters"))
+	ports := nested(t, obj, "spec", "ports").([]any)
+	assert.Equal(t, int64(4317), nested(t, ports[0].(map[string]any), "port"))
+}
+
 // The collector and target allocator pods must pass the Pod Security
 // Standard "restricted" and must not pin user or group IDs, which OpenShift's
 // restricted-v2 SCC rejects.
@@ -184,9 +207,20 @@ func TestDecodeParameters(t *testing.T) {
 		wantErr string
 	}{
 		{name: "defaults to grpc", raw: `{"endpoint":"https://otlp.example.com:4317"}`, want: destinationParameters{Endpoint: "https://otlp.example.com:4317", Protocol: ProtocolGRPC}},
+		{
+			name: "separate logs endpoint",
+			raw:  `{"endpoint":"https://metrics.example.com:4317","logsEndpoint":"http://logs.example.com:4318/v1","logsProtocol":"http/protobuf","logsHeaders":{"X-Scope-OrgID":"team-a"}}`,
+			want: destinationParameters{
+				Endpoint: "https://metrics.example.com:4317", Protocol: ProtocolGRPC,
+				LogsEndpoint: "http://logs.example.com:4318/v1", LogsProtocol: ProtocolHTTP,
+				LogsHeaders: map[string]string{"X-Scope-OrgID": "team-a"},
+			},
+		},
 		{name: "endpoint required", raw: `{}`, wantErr: "endpoint is required"},
 		{name: "endpoint must be a URL", raw: `{"endpoint":"otlp.example.com:4317"}`, wantErr: "is not an http:// or https:// URL"},
 		{name: "unknown protocol", raw: `{"endpoint":"https://x","protocol":"thrift"}`, wantErr: `protocol "thrift"`},
+		{name: "unknown logs protocol", raw: `{"endpoint":"https://x","logsProtocol":"thrift"}`, wantErr: `logsProtocol "thrift"`},
+		{name: "grpc endpoint cannot have a path", raw: `{"endpoint":"https://x/v1/metrics","protocol":"grpc"}`, wantErr: "do not support"},
 		{name: "Authorization belongs to the auth mode", raw: `{"endpoint":"https://x","headers":{"authorization":"Bearer t"}}`, wantErr: "Authorization comes from the authentication mode"},
 		{name: "interval", raw: `{"endpoint":"https://x","interval":"soon"}`, wantErr: `interval "soon"`},
 	}
