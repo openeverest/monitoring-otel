@@ -59,29 +59,29 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 	volumes, found, err := unstructured.NestedSlice(u.Object, "spec", "volumes")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "/var/log/pods", nested(t, volumes[0].(map[string]any), "hostPath", "path"))
+	assert.Equal(t, "/var/log/pods", nested(t, asMap(t, volumes[0]), "hostPath", "path"))
 	assert.Equal(t, "/var/lib/opentelemetry/logs/oe-otlp-logs",
-		nested(t, volumes[1].(map[string]any), "hostPath", "path"))
+		nested(t, asMap(t, volumes[1]), "hostPath", "path"))
 
-	receiver := nested(t, u.Object, "spec", "config", "receivers", "filelog/0").(map[string]any)
+	receiver := asMap(t, nested(t, u.Object, "spec", "config", "receivers", "filelog/0"))
 	assert.Equal(t, []any{"/var/log/pods/team-a_*/mariadb/*.log"}, receiver["include"])
 	assert.Equal(t, "file_storage/logs", receiver["storage"])
-	operators := receiver["operators"].([]any)
+	operators := asSlice(t, receiver["operators"])
 	assert.Equal(t, `body matches "^\\d{4}-\\d{2}-\\d{2}"`,
-		nested(t, operators[6].(map[string]any), "is_first_entry"))
+		nested(t, asMap(t, operators[6]), "is_first_entry"))
 
-	exporter := nested(t, u.Object, "spec", "config", "exporters", "otlp/internal").(map[string]any)
+	exporter := asMap(t, nested(t, u.Object, "spec", "config", "exporters", "otlp/internal"))
 	assert.Equal(t, "oe-otlp-collector.team-a.svc:4317", exporter["endpoint"])
 	assert.Equal(t, map[string]any{"insecure": true}, exporter["tls"])
 
-	filter := nested(t, u.Object, "spec", "config", "processors", "filter/logs/0", "logs", "log_record").([]any)
+	filter := asSlice(t, nested(t, u.Object, "spec", "config", "processors", "filter/logs/0", "logs", "log_record"))
 	require.Len(t, filter, 1)
 	assert.Contains(t, filter[0], `resource.attributes["k8s.container.name"] == "mariadb"`)
 	assert.Contains(t, filter[0], `resource.attributes["openeverest.pod_label.`)
 
-	transform := nested(t, u.Object, "spec", "config", "processors", "transform/logs/0", "log_statements").([]any)
-	statements := nested(t, transform[0].(map[string]any), "statements").([]any)
-	joined := strings.Join(toStrings(statements), "\n")
+	transform := asSlice(t, nested(t, u.Object, "spec", "config", "processors", "transform/logs/0", "log_statements"))
+	statements := asSlice(t, nested(t, asMap(t, transform[0]), "statements"))
+	joined := strings.Join(toStrings(t, statements), "\n")
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_component"], "engine")`)
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_instance"], "orders")`)
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_log_types"], "mariadb/server")`)
@@ -105,10 +105,27 @@ func TestLogAgentRBACIsOwnedByDestination(t *testing.T) {
 	assert.Equal(t, testNamespace, rb.Subjects[0].Namespace)
 }
 
-func toStrings(values []any) []string {
+func asMap(t *testing.T, value any) map[string]any {
+	t.Helper()
+	m, ok := value.(map[string]any)
+	require.True(t, ok)
+	return m
+}
+
+func asSlice(t *testing.T, value any) []any {
+	t.Helper()
+	s, ok := value.([]any)
+	require.True(t, ok)
+	return s
+}
+
+func toStrings(t *testing.T, values []any) []string {
+	t.Helper()
 	out := make([]string, 0, len(values))
 	for _, value := range values {
-		out = append(out, value.(string))
+		s, ok := value.(string)
+		require.True(t, ok)
+		out = append(out, s)
 	}
 	return out
 }
