@@ -37,9 +37,9 @@ const (
 )
 
 type publishedLogSource struct {
-	Namespace string
-	Identity  corev1alpha1.MonitoringIdentity
-	Stream    corev1alpha1.LogStream
+	Namespace string                          `json:"namespace"`
+	Identity  corev1alpha1.MonitoringIdentity `json:"identity"`
+	Stream    corev1alpha1.LogStream          `json:"stream"`
 }
 
 func logCollectorName(destination string) string {
@@ -59,21 +59,21 @@ func logCollectorFor(dst *monitoringv1alpha1.MonitoringDestination, sources []pu
 		"mode":           "daemonset",
 		"serviceAccount": logAgentServiceAccount(dst.Name),
 		"resources": map[string]any{
-			"requests": map[string]any{"cpu": "25m", "memory": "64Mi"},
-			"limits":   map[string]any{"memory": "256Mi"},
+			"requests": map[string]any{"cpu": "25m", keyMemory: "64Mi"},
+			"limits":   map[string]any{keyMemory: "256Mi"},
 		},
-		"config": logCollectorConfig(dst, sources),
+		keyConfig: logCollectorConfig(dst, sources),
 		// Reading containerd's CRI log files on LKE and most distributions
 		// requires root. The collector still cannot write the host path.
-		"podSecurityContext": map[string]any{
+		keyPodSecurityContext: map[string]any{
 			"runAsUser":      int64(0),
-			"runAsNonRoot":   false,
-			"seccompProfile": map[string]any{"type": "RuntimeDefault"},
+			keyRunAsNonRoot:  false,
+			"seccompProfile": map[string]any{keyType: "RuntimeDefault"},
 		},
-		"securityContext": map[string]any{
+		keySecurityContext: map[string]any{
 			"allowPrivilegeEscalation": false,
 			"readOnlyRootFilesystem":   true,
-			"runAsNonRoot":             false,
+			keyRunAsNonRoot:            false,
 			"runAsUser":                int64(0),
 			"capabilities":             map[string]any{"drop": []any{"ALL"}},
 		},
@@ -81,21 +81,21 @@ func logCollectorFor(dst *monitoringv1alpha1.MonitoringDestination, sources []pu
 			map[string]any{
 				"name": "pod-logs",
 				"hostPath": map[string]any{
-					"path": podLogsMountPath,
-					"type": "Directory",
+					keyPath: podLogsMountPath,
+					keyType: "Directory",
 				},
 			},
 			map[string]any{
 				"name": "log-offsets",
 				"hostPath": map[string]any{
-					"path": "/var/lib/opentelemetry/logs/" + logCollectorName(dst.Name),
-					"type": "DirectoryOrCreate",
+					keyPath: "/var/lib/opentelemetry/logs/" + logCollectorName(dst.Name),
+					keyType: "DirectoryOrCreate",
 				},
 			},
 		},
 		"volumeMounts": []any{
-			map[string]any{"name": "pod-logs", "mountPath": podLogsMountPath, "readOnly": true},
-			map[string]any{"name": "log-offsets", "mountPath": offsetMountPath},
+			map[string]any{"name": "pod-logs", keyMountPath: podLogsMountPath, "readOnly": true},
+			map[string]any{"name": "log-offsets", keyMountPath: offsetMountPath},
 		},
 	}
 	if opts.Image != "" {
@@ -118,9 +118,9 @@ func logCollectorConfig(dst *monitoringv1alpha1.MonitoringDestination, sources [
 	labelKeys := logLabelKeys(sources)
 	receivers := map[string]any{}
 	processors := map[string]any{
-		"memory_limiter": map[string]any{"check_interval": "1s", "limit_percentage": int64(80), "spike_limit_percentage": int64(20)},
+		keyMemoryLimiter: map[string]any{"check_interval": "1s", "limit_percentage": int64(80), "spike_limit_percentage": int64(20)},
 		"k8sattributes":  logKubernetesAttributes(dst.Namespace, labelKeys),
-		"batch":          map[string]any{},
+		keyBatch:         map[string]any{},
 	}
 	pipelines := map[string]any{}
 	for i, source := range sources {
@@ -130,52 +130,52 @@ func logCollectorConfig(dst *monitoringv1alpha1.MonitoringDestination, sources [
 		receivers[receiverName] = filelogReceiver(dst.Namespace, source.Stream)
 		processors[filterName] = map[string]any{
 			"error_mode": "ignore",
-			"logs": map[string]any{
+			keyLogs: map[string]any{
 				"log_record": []any{"not (" + logSourceCondition(source, labelKeys) + ")"},
 			},
 		}
 		processors[transformName] = logIdentityTransform(source, labelKeys)
 		pipelines[fmt.Sprintf("logs/%d", i)] = map[string]any{
-			"receivers":  []any{receiverName},
-			"processors": []any{"memory_limiter", "k8sattributes", filterName, transformName, "batch"},
-			"exporters":  []any{"otlp/internal"},
+			keyReceivers:  []any{receiverName},
+			keyProcessors: []any{keyMemoryLimiter, "k8sattributes", filterName, transformName, keyBatch},
+			keyExporters:  []any{"otlp/internal"},
 		}
 	}
 	return map[string]any{
-		"extensions": map[string]any{
-			"file_storage/logs": map[string]any{"directory": offsetMountPath},
+		keyExtensions: map[string]any{
+			keyFileStorageLogs: map[string]any{"directory": offsetMountPath},
 		},
-		"receivers":  receivers,
-		"processors": processors,
-		"exporters": map[string]any{
+		keyReceivers:  receivers,
+		keyProcessors: processors,
+		keyExporters: map[string]any{
 			"otlp/internal": map[string]any{
 				"endpoint": fmt.Sprintf("%s-collector.%s.svc:%d", collectorName(dst.Name), dst.Namespace, internalOTLPPort),
 				"tls":      map[string]any{"insecure": true},
 			},
 		},
 		"service": map[string]any{
-			"extensions": []any{"file_storage/logs"},
-			"pipelines":  pipelines,
+			keyExtensions: []any{keyFileStorageLogs},
+			"pipelines":   pipelines,
 		},
 	}
 }
 
 func filelogReceiver(namespace string, stream corev1alpha1.LogStream) map[string]any {
 	operators := []any{
-		map[string]any{"type": "container"},
+		map[string]any{keyType: "container"},
 		map[string]any{
-			"type":       "regex_parser",
+			keyType:      "regex_parser",
 			"regex":      `^/var/log/pods/(?P<namespace>[^_]+)_(?P<pod>[^_]+)_(?P<uid>[^/]+)/(?P<container>[^/]+)/`,
 			"parse_from": `attributes["log.file.path"]`,
 		},
-		map[string]any{"type": "move", "from": "attributes.namespace", "to": `resource["k8s.namespace.name"]`},
-		map[string]any{"type": "move", "from": "attributes.pod", "to": `resource["k8s.pod.name"]`},
-		map[string]any{"type": "move", "from": "attributes.uid", "to": `resource["k8s.pod.uid"]`},
-		map[string]any{"type": "move", "from": "attributes.container", "to": `resource["k8s.container.name"]`},
+		map[string]any{keyType: keyMove, keyFrom: "attributes.namespace", "to": `resource["k8s.namespace.name"]`},
+		map[string]any{keyType: keyMove, keyFrom: "attributes.pod", "to": `resource["k8s.pod.name"]`},
+		map[string]any{keyType: keyMove, keyFrom: "attributes.uid", "to": `resource["k8s.pod.uid"]`},
+		map[string]any{keyType: keyMove, keyFrom: "attributes.container", "to": `resource["k8s.container.name"]`},
 	}
 	if stream.MultilineStart != "" {
 		operators = append(operators, map[string]any{
-			"type":              "recombine",
+			keyType:             "recombine",
 			"combine_field":     "body",
 			"is_first_entry":    "body matches " + strconv.Quote(stream.MultilineStart),
 			"source_identifier": `attributes["log.file.path"]`,
@@ -185,7 +185,7 @@ func filelogReceiver(namespace string, stream corev1alpha1.LogStream) map[string
 		"include":           []any{fmt.Sprintf("%s/%s_*/%s/*.log", podLogsMountPath, namespace, stream.Container)},
 		"include_file_path": true,
 		"start_at":          "beginning",
-		"storage":           "file_storage/logs",
+		"storage":           keyFileStorageLogs,
 		"operators":         operators,
 	}
 }
@@ -205,29 +205,30 @@ func logKubernetesAttributes(namespace string, labelKeys []string) map[string]an
 	for i, key := range labelKeys {
 		labels = append(labels, map[string]any{
 			"tag_name": fmt.Sprintf("openeverest.pod_label.%d", i),
-			"key":      key,
-			"from":     "pod",
+			keyKey:     key,
+			keyFrom:    "pod",
 		})
 	}
 	return map[string]any{
-		"filter": map[string]any{"namespace": namespace},
+		"filter": map[string]any{keyNamespace: namespace},
 		"extract": map[string]any{
-			"metadata": []any{"k8s.pod.name", "k8s.namespace.name", "k8s.pod.uid"},
-			"labels":   labels,
+			keyMetadata: []any{"k8s.pod.name", "k8s.namespace.name", "k8s.pod.uid"},
+			"labels":    labels,
 		},
 		"pod_association": []any{
 			map[string]any{"sources": []any{
-				map[string]any{"from": "resource_attribute", "name": "k8s.pod.uid"},
+				map[string]any{keyFrom: "resource_attribute", "name": "k8s.pod.uid"},
 			}},
 		},
 	}
 }
 
 func logSourceCondition(source publishedLogSource, labelKeys []string) string {
-	conditions := []string{
-		`resource.attributes["k8s.namespace.name"] == ` + strconv.Quote(source.Namespace),
-		`resource.attributes["k8s.container.name"] == ` + strconv.Quote(source.Stream.Container),
-	}
+	conditions := make([]string, 0, 2+len(source.Stream.PodSelector))
+	conditions = append(conditions,
+		`resource.attributes["k8s.namespace.name"] == `+strconv.Quote(source.Namespace),
+		`resource.attributes["k8s.container.name"] == `+strconv.Quote(source.Stream.Container),
+	)
 	for key, value := range source.Stream.PodSelector {
 		i := slices.Index(labelKeys, key)
 		conditions = append(conditions, fmt.Sprintf(`resource.attributes["openeverest.pod_label.%d"] == %s`, i, strconv.Quote(value)))
@@ -242,9 +243,7 @@ func logIdentityTransform(source publishedLogSource, labelKeys []string) map[str
 		"openeverest_kind":      source.Stream.Kind,
 		"openeverest_log_types": strings.Join(source.Stream.Types, ","),
 	}
-	for key, value := range source.Identity.Labels {
-		values[key] = value
-	}
+	maps.Copy(values, source.Identity.Labels)
 	statements := make([]any, 0, len(values))
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		statements = append(statements, fmt.Sprintf(
@@ -278,7 +277,7 @@ func logAgentServiceAccountObject(dst *monitoringv1alpha1.MonitoringDestination)
 
 func logAgentRoleBinding(dst *monitoringv1alpha1.MonitoringDestination, clusterRole string) *rbacv1.RoleBinding {
 	return &rbacv1.RoleBinding{
-		TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "RoleBinding"},
+		TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: roleBindingKind},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            logAgentServiceAccount(dst.Name),
 			Namespace:       dst.Namespace,

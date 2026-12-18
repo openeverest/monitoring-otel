@@ -134,8 +134,11 @@ func TestCollectorForSeparateLogsEndpoint(t *testing.T) {
 	}, nested(t, obj, "spec", "config", "exporters", "otlphttp/logs"))
 	assert.Equal(t, []any{"otlp/logs"}, nested(t, obj, "spec", "config", "service", "pipelines", "logs", "receivers"))
 	assert.Equal(t, []any{"otlphttp/logs"}, nested(t, obj, "spec", "config", "service", "pipelines", "logs", "exporters"))
-	ports := nested(t, obj, "spec", "ports").([]any)
-	assert.Equal(t, int64(4317), nested(t, ports[0].(map[string]any), "port"))
+	ports, ok := nested(t, obj, "spec", "ports").([]any)
+	require.True(t, ok)
+	port, ok := ports[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, int64(4317), nested(t, port, "port"))
 }
 
 // The collector and target allocator pods must pass the Pod Security

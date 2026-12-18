@@ -175,16 +175,16 @@ func (r *destinationReconciler) syncLogAgent(ctx context.Context, dst *monitorin
 			collector,
 			&unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": rbacv1.SchemeGroupVersion.String(),
-				"kind":       "RoleBinding",
-				"metadata": map[string]any{
-					"name": logAgentServiceAccount(dst.Name), "namespace": dst.Namespace,
+				"kind":       roleBindingKind,
+				keyMetadata: map[string]any{
+					"name": logAgentServiceAccount(dst.Name), keyNamespace: dst.Namespace,
 				},
 			}},
 			&unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": corev1.SchemeGroupVersion.String(),
 				"kind":       "ServiceAccount",
-				"metadata": map[string]any{
-					"name": logAgentServiceAccount(dst.Name), "namespace": dst.Namespace,
+				keyMetadata: map[string]any{
+					"name": logAgentServiceAccount(dst.Name), keyNamespace: dst.Namespace,
 				},
 			}},
 		} {
