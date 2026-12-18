@@ -38,8 +38,10 @@ compatibility:
 # OpenTelemetry Operator.
 collector:
   # Collector image; empty uses the OpenTelemetry Operator default. It must
-  # include the prometheus receiver, the otlp and otlphttp exporters and the
-  # basicauth and bearertokenauth extensions (e.g. otel/opentelemetry-collector-k8s).
+  # include the prometheus and filelog receivers, the k8sattributes, filter
+  # and transform processors, the otlp and otlphttp exporters and the
+  # basicauth and bearertokenauth extensions (e.g.
+  # otel/opentelemetry-collector-contrib).
   image: ""
   # Secure the target allocator to collector link with cert-manager issued
   # mTLS, so scrape credentials and CAs referenced by PodMonitors reach the

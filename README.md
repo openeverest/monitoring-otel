@@ -1,10 +1,10 @@
 # monitoring-otel
 
 > [!WARNING]
-> **Experimental.** This repository is an experiment in sending OpenEverest metrics over OTLP.
+> **Experimental.** This repository is an experiment in sending OpenEverest metrics and logs over OTLP.
 > The design, CRD usage, chart values and defaults will change. Not for production use.
 
-Send the metrics of [OpenEverest](https://github.com/openeverest/openeverest) database
+Send the metrics and published container log streams of [OpenEverest](https://github.com/openeverest/openeverest) database
 instances to any [OTLP](https://opentelemetry.io/docs/specs/otlp/) receiver: Grafana Cloud,
 Datadog, Elastic, Honeycomb, an OpenTelemetry Collector you run, or Prometheus, Mimir and
 VictoriaMetrics through their OTLP endpoints.
@@ -13,9 +13,10 @@ VictoriaMetrics through their OTLP endpoints.
 
 A monitoring extension for OpenEverest. It installs the `opentelemetry` `MonitoringClass` and
 the controller that fulfils it. The class is **ExtensionManaged**: database providers only
-publish metrics endpoints in `Instance.status.monitoring.sources`, and this controller collects
-them with an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) and exports
-them over OTLP. Any provider that publishes metrics endpoints works; nothing is
+publish metrics endpoints and optional log streams in
+`Instance.status.monitoring.sources`, and this controller collects them with
+[OpenTelemetry Collectors](https://opentelemetry.io/docs/collector/) and exports
+them over OTLP. Any provider that publishes these sources works; nothing is
 provider-specific.
 
 > [!IMPORTANT]
@@ -28,7 +29,7 @@ provider-specific.
 
 | monitoring-otel | OpenEverest | OpenTelemetry Operator |
 |---|---|---|
-| `0.1.x` | `2.0.0-alpha.1` | `v0.162` or later |
+| `0.1.x` | `2.0.0-alpha.2` | `v0.162` or later |
 
 The chart and its `MonitoringClass` carry the annotation `openeverest.io/contract-version`, the
 contract version of the OpenEverest the controller is built against. It names the oldest
@@ -44,7 +45,10 @@ flowchart LR
     B -->|this controller| P["PodMonitor<br/>one per component"]
     P -->|discovered by| T["Target Allocator<br/>(destination's namespace only)"]
     T --> O
-    O -->|OTLP gRPC / HTTP| R["OTLP receiver"]
+    B -->|log streams| L["DaemonSet<br/>one collector per node"]
+    L -->|in-cluster OTLP| O
+    O -->|OTLP gRPC / HTTP| R["metrics receiver"]
+    O -->|OTLP gRPC / HTTP| G["logs receiver"]
 ```
 
 1. **Destination → collector.** For every accepted `MonitoringDestination` of the class, the
@@ -58,11 +62,17 @@ flowchart LR
    with the destination and class. The collector's Target Allocator selects only those labels,
    only in its own namespace (`allowNamespaces`), and drops endpoints that reference files
    (`denyFSAccessThroughSMs`). Adding or removing Instances does not restart the collector.
-3. **Credentials by reference.** The destination's credentials Secret reaches the collector
+3. **Logs stay provider-driven.** When an accepted binding publishes `sources.logs`,
+   the controller configures one DaemonSet collector per destination. It reads only
+   the destination namespace's pod logs, resolves each provider's `podSelector`
+   and container with `k8sattributes`, recombines multiline text, stamps the contract
+   identity, and forwards the records to the destination's StatefulSet collector.
+   Destination credentials never reach the node agents.
+4. **Credentials by reference.** The destination's credentials Secret reaches the collector
    as `secretKeyRef` environment variables expanded by the `basicauth` or `bearertokenauth`
    extension or a header. The destination's CA bundle is mounted from its Secret. The
    controller never reads a Secret.
-4. **Readiness from what is exported.** Every minute the controller reads the collector's own
+5. **Readiness from what is exported.** Every minute the controller reads the collector's own
    telemetry (`:8888/metrics`) and sets the destination's `Ready` from the exporter counters
    since the last probe: `Ready` while points are accepted, `Unauthorized` when the receiver
    rejects every point with `Unauthenticated` or `PermissionDenied`, `Unreachable` for any
@@ -76,9 +86,12 @@ Every series carries the contract's identity labels (`openeverest_instance`,
 
 | Parameter | Default | Purpose |
 |---|---|---|
-| `endpoint` | required | OTLP receiver URL. For `grpc`, the server address (`https://otlp.example.com:4317`); for `http/protobuf`, the base URL the exporter appends `/v1/metrics` to. `http://` means plaintext. |
+| `endpoint` | required | OTLP metrics receiver URL. For `grpc`, the server address (`https://otlp.example.com:4317`); for `http/protobuf`, the base URL the exporter appends `/v1/metrics` to. `http://` means plaintext. |
 | `protocol` | `grpc` | `grpc` or `http/protobuf`. |
+| `logsEndpoint` | `endpoint` | OTLP logs receiver base URL; useful when metrics and logs use separate services. |
+| `logsProtocol` | `protocol` | `grpc` or `http/protobuf` for the logs endpoint. |
 | `headers` | none | Extra, non-secret headers (e.g. `X-Scope-OrgID`). `Authorization` is refused here. |
+| `logsHeaders` | `headers` | Extra, non-secret headers used only for the logs endpoint. |
 | `apiKeyHeader` | none | Header the `APIKey` credential goes in (e.g. `x-honeycomb-team`, `DD-API-KEY`). |
 | `compression` | `gzip` | `gzip`, `zstd` or `none`. |
 | `interval` | `30s` | Scrape interval. |
@@ -113,13 +126,15 @@ spec:
 
 ## Prerequisites
 
-- OpenEverest `2.0.0-alpha.1` or later.
+- OpenEverest `2.0.0-alpha.2` or later.
 - [cert-manager](https://cert-manager.io): the OpenTelemetry Operator webhook, and mTLS between
   each Target Allocator and its collector (`collector.targetAllocatorMTLS`, on by default), so
   Secrets referenced by PodMonitors (scrape basic auth, TLS CAs) can be handed to the collector.
-- The OpenTelemetry Operator, with a collector image that has the `prometheus` receiver, the
-  `otlp` and `otlphttp` exporters and the `basicauth` and `bearertokenauth` extensions, e.g.
-  `otel/opentelemetry-collector-k8s` (`manager.collectorImage.repository` of its chart).
+- The OpenTelemetry Operator, with a collector image that has the `prometheus`
+  and `filelog` receivers, the `k8sattributes`, `filter` and `transform`
+  processors, the `otlp` and `otlphttp` exporters and the `basicauth` and
+  `bearertokenauth` extensions, e.g. `otel/opentelemetry-collector-contrib`
+  (`manager.collectorImage.repository` of its chart).
 - The Prometheus Operator CRDs, e.g. the `prometheus-community/prometheus-operator-crds` chart.
 
 The controller, collector and Target Allocator pods meet the Pod Security Standard
@@ -210,9 +225,10 @@ Allocator about 30 MiB; the controller 15 MiB.
 9. **The OpenTelemetry Operator webhook warns** about cluster-scoped rules (nodes,
    nonResourceURLs) missing from the Target Allocator's ServiceAccount, although discovery is
    namespace-scoped and works. The warnings are logged once per destination.
-10. **Logs are the next step.** They need a `logs` signal in the provider contract (most engines
-    write their slow and error logs to files, not stdout) and a node agent that holds no
-    destination credentials and forwards to the per-destination collectors.
+10. **Logs use a node agent.** It mounts `/var/log/pods` read-only as root, is scoped to
+    one destination namespace and forwards only streams a provider publishes. It holds
+    no destination credentials. File-based engine logs still require a provider sidecar
+    to stream the file through a container.
 
 ## Development
 

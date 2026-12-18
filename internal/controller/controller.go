@@ -53,6 +53,9 @@ type Options struct {
 	// TargetAllocatorClusterRole is the ClusterRole bound, in each
 	// destination's namespace, to the target allocator of its collector.
 	TargetAllocatorClusterRole string
+	// LogAgentClusterRole is the ClusterRole bound, in each destination's
+	// namespace, to the node log agents of its collector.
+	LogAgentClusterRole string
 	// CollectorImage overrides the OpenTelemetry Operator's collector image.
 	CollectorImage string
 	// TargetAllocatorMTLS enables mTLS between target allocator and collector.
@@ -85,6 +88,7 @@ func Setup(mgr ctrl.Manager, opts Options) error {
 		client:             mgr.GetClient(),
 		cc:                 cc,
 		targetAllocatorCRB: opts.TargetAllocatorClusterRole,
+		logAgentCRB:        opts.LogAgentClusterRole,
 		collector:          collectorOptions{Image: opts.CollectorImage, TargetAllocatorMTLS: opts.TargetAllocatorMTLS},
 		probe:              httpExportProbe(&http.Client{}),
 	}
@@ -94,6 +98,9 @@ func Setup(mgr ctrl.Manager, opts Options) error {
 			predicate.GenerationChangedPredicate{}, acceptedChanged()))).
 		Watches(&monitoringv1alpha1.MonitoringClass{}, handler.EnqueueRequestsFromMapFunc(dr.destinationsOfClass),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&monitoringv1alpha1.MonitoringBinding{}, handler.EnqueueRequestsFromMapFunc(dr.destinationOfBinding)).
+		Watches(&corev1alpha1.Instance{}, handler.EnqueueRequestsFromMapFunc(dr.destinationsOfInstance),
+			builder.WithPredicates(sourcesChanged())).
 		Complete(dr); err != nil {
 		return fmt.Errorf("set up MonitoringDestination controller: %w", err)
 	}
@@ -110,6 +117,45 @@ func Setup(mgr ctrl.Manager, opts Options) error {
 		return fmt.Errorf("set up MonitoringBinding controller: %w", err)
 	}
 	return nil
+}
+
+func (r *destinationReconciler) destinationOfBinding(_ context.Context, obj client.Object) []reconcile.Request {
+	binding, ok := obj.(*monitoringv1alpha1.MonitoringBinding)
+	if !ok {
+		return nil
+	}
+	name := binding.Labels[monitoringv1alpha1.BindingDestinationLabel]
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: binding.Namespace, Name: name}}}
+}
+
+func (r *destinationReconciler) destinationsOfInstance(ctx context.Context, obj client.Object) []reconcile.Request {
+	in, ok := obj.(*corev1alpha1.Instance)
+	if !ok {
+		return nil
+	}
+	bindings, err := monitoring.ListBindingsForInstance(ctx, r.client, in)
+	if err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing bindings for Instance failed", "instance", in.Name)
+		return nil
+	}
+	seen := map[client.ObjectKey]struct{}{}
+	reqs := make([]reconcile.Request, 0, len(bindings))
+	for _, binding := range bindings {
+		name := binding.Labels[monitoringv1alpha1.BindingDestinationLabel]
+		if name == "" {
+			continue
+		}
+		key := client.ObjectKey{Namespace: binding.Namespace, Name: name}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		reqs = append(reqs, reconcile.Request{NamespacedName: key})
+	}
+	return reqs
 }
 
 // classReconciler claims the served classes and leaves any other unclaimed.

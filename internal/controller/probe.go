@@ -42,6 +42,8 @@ const collectorTelemetryPort = 8888
 const (
 	sentMetricPoints   = "otelcol_exporter_sent_metric_points"
 	failedMetricPoints = "otelcol_exporter_send_failed_metric_points"
+	sentLogRecords     = "otelcol_exporter_sent_log_records"
+	failedLogRecords   = "otelcol_exporter_send_failed_log_records"
 )
 
 // exportCounters are the collector's cumulative exporter counters.
@@ -99,9 +101,9 @@ func parseExportCounters(r io.Reader) (exportCounters, error) {
 		return sumDestinationExporter(families[family], match) + sumDestinationExporter(families[family+"_total"], match)
 	}
 	return exportCounters{
-		Sent:     sum(sentMetricPoints, everyMetric),
-		Failed:   sum(failedMetricPoints, everyMetric),
-		Rejected: sum(failedMetricPoints, rejected),
+		Sent:     sum(sentMetricPoints, everyMetric) + sum(sentLogRecords, everyMetric),
+		Failed:   sum(failedMetricPoints, everyMetric) + sum(failedLogRecords, everyMetric),
+		Rejected: sum(failedMetricPoints, rejected) + sum(failedLogRecords, rejected),
 	}, nil
 }
 
