@@ -60,6 +60,8 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "/var/log/pods", nested(t, volumes[0].(map[string]any), "hostPath", "path"))
+	assert.Equal(t, "/var/lib/opentelemetry/logs/oe-otlp-logs",
+		nested(t, volumes[1].(map[string]any), "hostPath", "path"))
 
 	receiver := nested(t, u.Object, "spec", "config", "receivers", "filelog/0").(map[string]any)
 	assert.Equal(t, []any{"/var/log/pods/team-a_*/mariadb/*.log"}, receiver["include"])
@@ -83,6 +85,7 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_component"], "engine")`)
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_instance"], "orders")`)
 	assert.Contains(t, joined, `set(resource.attributes["openeverest_log_types"], "mariadb/server")`)
+	assert.Contains(t, joined, `delete_key(resource.attributes, "openeverest.pod_label.0")`)
 }
 
 func TestLogAgentRBACIsOwnedByDestination(t *testing.T) {
