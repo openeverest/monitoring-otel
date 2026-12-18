@@ -179,7 +179,7 @@ func filelogReceiver(namespace string, stream corev1alpha1.LogStream) map[string
 		})
 	}
 	return map[string]any{
-		"include":           []any{fmt.Sprintf("%s/%s_*/*/%s/*.log", podLogsMountPath, namespace, stream.Container)},
+		"include":           []any{fmt.Sprintf("%s/%s_*/%s/*.log", podLogsMountPath, namespace, stream.Container)},
 		"include_file_path": true,
 		"start_at":          "beginning",
 		"storage":           "file_storage/logs",

@@ -62,7 +62,7 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 	assert.Equal(t, "/var/log/pods", nested(t, volumes[0].(map[string]any), "hostPath", "path"))
 
 	receiver := nested(t, u.Object, "spec", "config", "receivers", "filelog/0").(map[string]any)
-	assert.Equal(t, []any{"/var/log/pods/team-a_*/*/mariadb/*.log"}, receiver["include"])
+	assert.Equal(t, []any{"/var/log/pods/team-a_*/mariadb/*.log"}, receiver["include"])
 	assert.Equal(t, "file_storage/logs", receiver["storage"])
 	operators := receiver["operators"].([]any)
 	assert.Equal(t, `body matches "^\\d{4}-\\d{2}-\\d{2}"`,
