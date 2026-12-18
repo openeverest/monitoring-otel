@@ -86,8 +86,11 @@ func logCollectorFor(dst *monitoringv1alpha1.MonitoringDestination, sources []pu
 				},
 			},
 			map[string]any{
-				"name":     "log-offsets",
-				"emptyDir": map[string]any{},
+				"name": "log-offsets",
+				"hostPath": map[string]any{
+					"path": "/var/lib/opentelemetry/logs/" + logCollectorName(dst.Name),
+					"type": "DirectoryOrCreate",
+				},
 			},
 		},
 		"volumeMounts": []any{
@@ -131,10 +134,10 @@ func logCollectorConfig(dst *monitoringv1alpha1.MonitoringDestination, sources [
 				"log_record": []any{"not (" + logSourceCondition(source, labelKeys) + ")"},
 			},
 		}
-		processors[transformName] = logIdentityTransform(source)
+		processors[transformName] = logIdentityTransform(source, labelKeys)
 		pipelines[fmt.Sprintf("logs/%d", i)] = map[string]any{
 			"receivers":  []any{receiverName},
-			"processors": []any{"memory_limiter", "k8sattributes", transformName, filterName, "batch"},
+			"processors": []any{"memory_limiter", "k8sattributes", filterName, transformName, "batch"},
 			"exporters":  []any{"otlp/internal"},
 		}
 	}
@@ -233,7 +236,7 @@ func logSourceCondition(source publishedLogSource, labelKeys []string) string {
 	return strings.Join(conditions, " and ")
 }
 
-func logIdentityTransform(source publishedLogSource) map[string]any {
+func logIdentityTransform(source publishedLogSource, labelKeys []string) map[string]any {
 	values := map[string]string{
 		"openeverest_component": source.Stream.Component,
 		"openeverest_kind":      source.Stream.Kind,
@@ -247,6 +250,11 @@ func logIdentityTransform(source publishedLogSource) map[string]any {
 		statements = append(statements, fmt.Sprintf(
 			`set(resource.attributes[%s], %s)`,
 			strconv.Quote(key), strconv.Quote(values[key]),
+		))
+	}
+	for i := range labelKeys {
+		statements = append(statements, fmt.Sprintf(
+			`delete_key(resource.attributes, "openeverest.pod_label.%d")`, i,
 		))
 	}
 	return map[string]any{
