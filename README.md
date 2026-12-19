@@ -105,6 +105,55 @@ Every series carries the contract's identity labels (`openeverest_instance`,
 
 `spec.tls` of the destination sets the CA bundle (`ca.secretKeyRef`) or skips verification.
 
+### VictoriaStack through vmauth
+
+For a VictoriaStack installation, use one `vmauth` service for both write
+signals and route its metrics and logs prefixes to the corresponding
+backends:
+
+```yaml
+users:
+  - username: opentelemetry
+    password: ...
+    url_map:
+      - src_paths: ["/metrics/opentelemetry/.*"]
+        drop_src_path_prefix_parts: 1
+        url_prefix: "http://vmsingle:8428"
+      - src_paths: ["/logs/insert/opentelemetry/.*"]
+        drop_src_path_prefix_parts: 1
+        url_prefix: "http://victorialogs:9428"
+```
+
+Then give the destination separate base URLs and optional tenant headers:
+
+```yaml
+spec:
+  authentication:
+    mode: BasicAuth
+    credentialsSecretRef:
+      name: victoria-writer
+  parameters:
+    endpoint: http://vmauth:8427/metrics/opentelemetry
+    protocol: http/protobuf
+    headers:
+      AccountID: "0"
+      ProjectID: "0"
+    logsEndpoint: http://vmauth:8427/logs/insert/opentelemetry
+    logsProtocol: http/protobuf
+    logsHeaders:
+      AccountID: "0"
+      ProjectID: "0"
+```
+
+The OTLP/HTTP exporter appends `/v1/metrics` or `/v1/logs`. The `vmauth` rules
+above remove only the public `/metrics` or `/logs` prefix, producing the native
+VictoriaMetrics and VictoriaLogs ingestion paths.
+
+Keep ingestion and query access in separate `VMUser` resources. The collector
+needs only a write user; dashboards and operators should use read-only
+`/metrics/api/.*` and `/logs/select/.*` routes. Do not configure an
+unauthorized `vmauth` route for ingestion.
+
 ```yaml
 apiVersion: v1
 kind: Secret
