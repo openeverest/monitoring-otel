@@ -232,6 +232,16 @@ func (r *destinationReconciler) readiness(ctx context.Context, dst *monitoringv1
 	}
 	delta := r.record(client.ObjectKeyFromObject(dst), dst.UID, now)
 	reason, message := readinessFromExports(delta)
+	// A destination that is failing stays failed until a later probe exports
+	// data successfully. Multiple reconciles in one export interval may
+	// otherwise observe the same counters and overwrite the failure with
+	// "nothing exported yet".
+	if delta.Sent == 0 && delta.Failed == 0 {
+		ready := meta.FindStatusCondition(dst.Status.Conditions, monitoringv1alpha1.MonitoringDestinationConditionReady)
+		if ready != nil && ready.Status == metav1.ConditionFalse && ready.ObservedGeneration == dst.Generation {
+			return monitoringv1alpha1.ReadyReason(ready.Reason), ready.Message, version, readyRecheckInterval, nil
+		}
+	}
 	return reason, fmt.Sprintf("collector %s: %s", name, message), version, readyRecheckInterval, nil
 }
 

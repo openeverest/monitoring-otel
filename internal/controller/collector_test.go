@@ -141,6 +141,42 @@ func TestCollectorForSeparateLogsEndpoint(t *testing.T) {
 	assert.Equal(t, int64(4317), nested(t, port, "port"))
 }
 
+func TestCollectorForBasicAuthThroughVmauth(t *testing.T) {
+	t.Parallel()
+	dst := authenticatedDestination(AuthModeBasicAuth, `{
+		"endpoint":"http://vmauth.observability:8427/metrics/opentelemetry",
+		"protocol":"http/protobuf",
+		"headers":{"AccountID":"17","ProjectID":"4"},
+		"logsEndpoint":"http://vmauth.observability:8427/logs/insert/opentelemetry",
+		"logsProtocol":"http/protobuf",
+		"logsHeaders":{"AccountID":"17","ProjectID":"4","VL-Stream-Fields":"openeverest_instance,openeverest_kind"}
+	}`)
+
+	obj := renderCollector(t, dst, collectorOptions{})
+
+	metrics := asMapForTest(t, nested(t, obj, "spec", "config", "exporters", "otlphttp/destination"))
+	assert.Equal(t, "http://vmauth.observability:8427/metrics/opentelemetry", metrics["endpoint"])
+	assert.Equal(t, map[string]any{"AccountID": "17", "ProjectID": "4"}, metrics["headers"])
+	assert.Equal(t, map[string]any{"authenticator": "basicauth/destination"}, metrics["auth"])
+	assert.Equal(t, map[string]any{"insecure": true}, metrics["tls"])
+
+	logs := asMapForTest(t, nested(t, obj, "spec", "config", "exporters", "otlphttp/logs"))
+	assert.Equal(t, "http://vmauth.observability:8427/logs/insert/opentelemetry", logs["endpoint"])
+	assert.Equal(t, map[string]any{
+		"AccountID":        "17",
+		"ProjectID":        "4",
+		"VL-Stream-Fields": "openeverest_instance,openeverest_kind",
+	}, logs["headers"])
+	assert.Equal(t, map[string]any{"authenticator": "basicauth/destination"}, logs["auth"])
+}
+
+func asMapForTest(t *testing.T, value any) map[string]any {
+	t.Helper()
+	m, ok := value.(map[string]any)
+	require.True(t, ok)
+	return m
+}
+
 // The collector and target allocator pods must pass the Pod Security
 // Standard "restricted" and must not pin user or group IDs, which OpenShift's
 // restricted-v2 SCC rejects.
@@ -347,6 +383,12 @@ func TestDestinationReconcilerRunsACollectorAndReportsExports(t *testing.T) {
 	assert.Equal(t, readyRecheckInterval, res.RequeueAfter)
 	ready := destinationReady(t, c)
 	assert.Equal(t, string(monitoringv1alpha1.ReasonUnreachable), ready.Reason)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+
+	_, err = r.Reconcile(t.Context(), req)
+	require.NoError(t, err)
+	ready = destinationReady(t, c)
+	assert.Equal(t, string(monitoringv1alpha1.ReasonUnreachable), ready.Reason, "no new counters do not clear a failed destination")
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
 
 	probed = exportCounters{Sent: 400, Failed: 50}
