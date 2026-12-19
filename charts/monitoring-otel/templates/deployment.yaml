@@ -39,6 +39,7 @@ spec:
             - --health-probe-bind-address=:8081
             - --controller-name={{ .Values.class.controllerName }}
             - --target-allocator-cluster-role={{ include "monitoring-otel.targetAllocatorClusterRole" . }}
+            - --log-agent-cluster-role={{ include "monitoring-otel.logAgentClusterRole" . }}
             - --target-allocator-mtls={{ .Values.collector.targetAllocatorMTLS }}
             {{- with .Values.collector.image }}
             - --collector-image={{ . }}

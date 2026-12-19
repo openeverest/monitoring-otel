@@ -34,7 +34,10 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     verbs: [bind]
-    resourceNames: [{{ include "monitoring-otel.targetAllocatorClusterRole" . }}]
+    resourceNames: [{{ include "monitoring-otel.targetAllocatorClusterRole" . }}, {{ include "monitoring-otel.logAgentClusterRole" . }}]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get, list, create, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -54,5 +57,19 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [monitoring.coreos.com]
     resources: [podmonitors, servicemonitors, scrapeconfigs, probes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "monitoring-otel.logAgentClusterRole" . }}
+  labels:
+    {{- include "monitoring-otel.labels" . | nindent 4 }}
+# The node log agents resolve PodSelector labels for pods in the destination's
+# namespace before forwarding matching container streams to the destination
+# collector. A namespaced RoleBinding scopes this ClusterRole to one namespace.
+rules:
+  - apiGroups: [""]
+    resources: [pods]
     verbs: [get, list, watch]
 {{- end }}
