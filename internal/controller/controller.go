@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -101,6 +102,8 @@ func Setup(mgr ctrl.Manager, opts Options) error {
 		Watches(&monitoringv1alpha1.MonitoringBinding{}, handler.EnqueueRequestsFromMapFunc(dr.destinationOfBinding)).
 		Watches(&corev1alpha1.Instance{}, handler.EnqueueRequestsFromMapFunc(dr.destinationsOfInstance),
 			builder.WithPredicates(sourcesChanged())).
+		Watches(&corev1alpha1.Provider{}, handler.EnqueueRequestsFromMapFunc(dr.destinationsOfProvider),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(dr); err != nil {
 		return fmt.Errorf("set up MonitoringDestination controller: %w", err)
 	}
@@ -111,6 +114,8 @@ func Setup(mgr ctrl.Manager, opts Options) error {
 		For(&monitoringv1alpha1.MonitoringBinding{}, builder.WithPredicates(monitoring.ExtensionManagedBindingPredicate())).
 		Watches(&corev1alpha1.Instance{}, handler.EnqueueRequestsFromMapFunc(r.bindingsForInstance),
 			builder.WithPredicates(sourcesChanged())).
+		Watches(&corev1alpha1.Provider{}, handler.EnqueueRequestsFromMapFunc(r.bindingsForProvider),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&monitoringv1alpha1.MonitoringDestination{}, handler.EnqueueRequestsFromMapFunc(r.bindingsForDestination),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(r); err != nil {
@@ -156,6 +161,26 @@ func (r *destinationReconciler) destinationsOfInstance(ctx context.Context, obj 
 		reqs = append(reqs, reconcile.Request{NamespacedName: key})
 	}
 	return reqs
+}
+
+func (r *destinationReconciler) destinationsOfProvider(ctx context.Context, obj client.Object) []reconcile.Request {
+	instances, err := instancesOfProvider(ctx, r.client, obj.GetName())
+	if err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing Instances for Provider failed", "provider", obj.GetName())
+		return nil
+	}
+	seen := map[reconcile.Request]struct{}{}
+	var requests []reconcile.Request
+	for i := range instances {
+		for _, request := range r.destinationsOfInstance(ctx, &instances[i]) {
+			if _, ok := seen[request]; ok {
+				continue
+			}
+			seen[request] = struct{}{}
+			requests = append(requests, request)
+		}
+	}
+	return requests
 }
 
 // classReconciler claims the served classes and leaves any other unclaimed.
@@ -217,6 +242,37 @@ func (r *bindingReconciler) bindingsForInstance(ctx context.Context, obj client.
 		return nil
 	}
 	return r.served(ctx, bindings)
+}
+
+func (r *bindingReconciler) bindingsForProvider(ctx context.Context, obj client.Object) []reconcile.Request {
+	instances, err := instancesOfProvider(ctx, r.client, obj.GetName())
+	if err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing Instances for Provider failed", "provider", obj.GetName())
+		return nil
+	}
+	seen := map[reconcile.Request]struct{}{}
+	var requests []reconcile.Request
+	for i := range instances {
+		for _, request := range r.bindingsForInstance(ctx, &instances[i]) {
+			if _, ok := seen[request]; ok {
+				continue
+			}
+			seen[request] = struct{}{}
+			requests = append(requests, request)
+		}
+	}
+	return requests
+}
+
+func instancesOfProvider(ctx context.Context, c client.Client, provider string) ([]corev1alpha1.Instance, error) {
+	list := &corev1alpha1.InstanceList{}
+	if err := c.List(ctx, list); err != nil {
+		return nil, err
+	}
+	instances := slices.DeleteFunc(list.Items, func(in corev1alpha1.Instance) bool {
+		return in.Spec.ProviderRef.Name != provider
+	})
+	return instances, nil
 }
 
 func (r *bindingReconciler) bindingsForDestination(ctx context.Context, obj client.Object) []reconcile.Request {

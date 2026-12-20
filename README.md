@@ -82,6 +82,40 @@ Every series carries the contract's identity labels (`openeverest_instance`,
 `openeverest_namespace`, `openeverest_provider`, `k8s_cluster_id`, `openeverest_component`,
 `openeverest_kind`), the same as with the other ExtensionManaged classes.
 
+## Selecting signals and sensitive logs
+
+By default, every bound Instance sends both metrics and logs. Set
+`spec.monitoring.destinations[].parameters` to make an entry logs-only or
+metrics-only:
+
+```yaml
+spec:
+  monitoring:
+    destinations:
+      - name: audit
+        destinationRef:
+          name: victoria-audit
+        parameters:
+          signals: [logs]
+```
+
+Providers declare the types carried by each log stream and may mark a type
+`sensitive`. A destination receives a sensitive stream only when the Instance
+entry explicitly accepts every sensitive type it carries:
+
+```yaml
+parameters:
+  signals: [logs]
+  acceptSensitiveLogTypes: [audit]
+```
+
+Selection is all-or-nothing per container stream. If one container carries
+both `mariadb/server` and `audit`, accepting `audit` exports the whole stream;
+the extension does not claim record-level filtering. A provider that needs
+independent destinations for normal and audit logs must expose audit through a
+separate container stream. The binding reports unaccepted sensitive types
+instead of collecting them by default.
+
 ## Destinations
 
 | Parameter | Default | Purpose |

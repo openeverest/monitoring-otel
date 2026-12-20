@@ -16,7 +16,7 @@ rules:
     resources: [monitoringclasses/status, monitoringdestinations/status, monitoringbindings/status]
     verbs: [patch]
   - apiGroups: [core.openeverest.io]
-    resources: [instances]
+    resources: [instances, providers]
     verbs: [get, list, watch]
   # One PodMonitor per component of every binding.
   - apiGroups: [monitoring.coreos.com]
