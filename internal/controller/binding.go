@@ -27,6 +27,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
 	contractmonitoring "github.com/openeverest/openeverest/v2/contract/monitoring"
 	"github.com/openeverest/openeverest/v2/provider-runtime/monitoring"
@@ -95,13 +96,53 @@ func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.Mo
 	if err != nil {
 		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("MonitoringDestination %s: %v", dst.Name, err), nil
 	}
-	instanceParams, err := decodeInstanceParameters(b.Spec.Parameters)
-	if err != nil {
-		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
-	}
 	sources := sourcesOf(in)
 	if sources == nil {
 		return monitoringv1alpha1.ReasonEndpointNotServing, fmt.Sprintf("Instance %s has not published monitoring sources yet", in.Name), nil
+	}
+	selection, err := r.selectedSources(ctx, b, in, sources, params)
+	if err != nil {
+		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
+	}
+	names, err := r.applyPodMonitors(ctx, b, selection.podMonitors)
+	if err != nil {
+		return monitoringv1alpha1.ReasonApplyFailed, fmt.Sprintf("%v; retrying in %s", err, applyRetryInterval), nil
+	}
+	if len(names) == 0 && len(selection.logs.streams) == 0 {
+		return monitoringv1alpha1.ReasonEndpointNotServing, noSelectedSourcesMessage(in, selection), nil
+	}
+	configured := make([]string, 0, 2)
+	if len(names) > 0 {
+		configured = append(configured, "PodMonitors "+strings.Join(names, ", "))
+	}
+	if len(selection.logs.streams) > 0 {
+		configured = append(configured, fmt.Sprintf("%d log stream", len(selection.logs.streams)))
+		if len(selection.logs.streams) > 1 {
+			configured[len(configured)-1] += "s"
+		}
+	}
+	if len(selection.logs.unacceptedSensitiveTypes) > 0 {
+		configured = append(configured, "skipped sensitive log types "+strings.Join(selection.logs.unacceptedSensitiveTypes, ", "))
+	}
+	return monitoringv1alpha1.ReasonConfigured, strings.Join(configured, "; "), nil
+}
+
+type selectedSources struct {
+	consumesMetrics bool
+	podMonitors     []*podMonitor
+	logs            logStreamSelection
+}
+
+func (r *bindingReconciler) selectedSources(
+	ctx context.Context,
+	b *monitoringv1alpha1.MonitoringBinding,
+	in *corev1alpha1.Instance,
+	sources *corev1alpha1.MonitoringSources,
+	params destinationParameters,
+) (selectedSources, error) {
+	instanceParams, err := decodeInstanceParameters(b.Spec.Parameters)
+	if err != nil {
+		return selectedSources{}, err
 	}
 	metricSources := sources
 	if !instanceParams.consumes(SignalMetrics) {
@@ -111,40 +152,25 @@ func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.Mo
 	}
 	podMonitors, err := podMonitorsFor(b, bindingClass(b), metricSources, params)
 	if err != nil {
-		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
+		return selectedSources{}, err
 	}
 	logs, err := selectLogStreams(ctx, r.client, in, sources, instanceParams)
-	if err != nil {
-		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
+	return selectedSources{
+		consumesMetrics: instanceParams.consumes(SignalMetrics),
+		podMonitors:     podMonitors,
+		logs:            logs,
+	}, err
+}
+
+func noSelectedSourcesMessage(in *corev1alpha1.Instance, selection selectedSources) string {
+	message := fmt.Sprintf("Instance %s publishes no metrics endpoints", in.Name)
+	if !selection.consumesMetrics {
+		message = fmt.Sprintf("Instance %s publishes no selected log streams", in.Name)
 	}
-	names, err := r.applyPodMonitors(ctx, b, podMonitors)
-	if err != nil {
-		return monitoringv1alpha1.ReasonApplyFailed, fmt.Sprintf("%v; retrying in %s", err, applyRetryInterval), nil
+	if len(selection.logs.unacceptedSensitiveTypes) > 0 {
+		message += "; accept sensitive log types to collect: " + strings.Join(selection.logs.unacceptedSensitiveTypes, ", ")
 	}
-	if len(names) == 0 && len(logs.streams) == 0 {
-		message := fmt.Sprintf("Instance %s publishes no metrics endpoints", in.Name)
-		if !instanceParams.consumes(SignalMetrics) {
-			message = fmt.Sprintf("Instance %s publishes no selected log streams", in.Name)
-		}
-		if len(logs.unacceptedSensitiveTypes) > 0 {
-			message += "; accept sensitive log types to collect: " + strings.Join(logs.unacceptedSensitiveTypes, ", ")
-		}
-		return monitoringv1alpha1.ReasonEndpointNotServing, message, nil
-	}
-	configured := make([]string, 0, 2)
-	if len(names) > 0 {
-		configured = append(configured, "PodMonitors "+strings.Join(names, ", "))
-	}
-	if len(logs.streams) > 0 {
-		configured = append(configured, fmt.Sprintf("%d log stream", len(logs.streams)))
-		if len(logs.streams) > 1 {
-			configured[len(configured)-1] += "s"
-		}
-	}
-	if len(logs.unacceptedSensitiveTypes) > 0 {
-		configured = append(configured, "skipped sensitive log types "+strings.Join(logs.unacceptedSensitiveTypes, ", "))
-	}
-	return monitoringv1alpha1.ReasonConfigured, strings.Join(configured, "; "), nil
+	return message
 }
 
 // applyPodMonitors writes the rendered PodMonitors, deletes the binding's

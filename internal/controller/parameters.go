@@ -48,7 +48,7 @@ const (
 	SignalLogs    = "logs"
 )
 
-var logTypePattern = regexp.MustCompile(`^([a-z0-9.-]+/)?[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`) //nolint:gochecknoglobals
+var logTypePattern = regexp.MustCompile(`^([a-z0-9.-]+/)?[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
 
 // Authentication modes of the class, besides the core-reserved Anonymous.
 // Each names the credentials keys of its Secret.

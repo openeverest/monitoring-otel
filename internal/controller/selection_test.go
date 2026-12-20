@@ -15,6 +15,7 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,7 +53,7 @@ func TestDecodeInstanceParameters(t *testing.T) {
 			}
 			require.NoError(t, err)
 			for _, signal := range []string{SignalMetrics, SignalLogs} {
-				assert.Equal(t, contains(tt.consume, signal), got.consumes(signal))
+				assert.Equal(t, slices.Contains(tt.consume, signal), got.consumes(signal))
 			}
 		})
 	}
@@ -155,13 +156,4 @@ func mariaDBLogStream(types ...string) corev1alpha1.LogStream {
 		Types:       types,
 		Format:      corev1alpha1.LogFormatText,
 	}
-}
-
-func contains(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
 }
