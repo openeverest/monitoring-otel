@@ -21,6 +21,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 
 	"github.com/prometheus/common/model"
@@ -40,6 +41,14 @@ const (
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
 )
+
+// Monitoring signals an Instance entry can select.
+const (
+	SignalMetrics = "metrics"
+	SignalLogs    = "logs"
+)
+
+var logTypePattern = regexp.MustCompile(`^([a-z0-9.-]+/)?[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`) //nolint:gochecknoglobals
 
 // Authentication modes of the class, besides the core-reserved Anonymous.
 // Each names the credentials keys of its Secret.
@@ -79,6 +88,60 @@ type destinationParameters struct {
 	Compression string `json:"compression,omitempty"`
 	// Interval is the scrape interval; empty uses 30s.
 	Interval string `json:"interval,omitempty"`
+}
+
+// instanceParameters is MonitoringDestination.spec.parameters on one
+// Instance entry. Omitting signals preserves the default of both signals.
+type instanceParameters struct {
+	Signals []string `json:"signals,omitempty"`
+	// AcceptSensitiveLogTypes explicitly opts this entry into whole streams
+	// containing sensitive types. Record-level filtering is not implied.
+	AcceptSensitiveLogTypes []string `json:"acceptSensitiveLogTypes,omitempty"`
+}
+
+func decodeInstanceParameters(raw *runtime.RawExtension) (instanceParameters, error) {
+	p := instanceParameters{}
+	if raw != nil && len(raw.Raw) > 0 {
+		if err := json.Unmarshal(raw.Raw, &p); err != nil {
+			return p, fmt.Errorf("decode instance parameters: %w", err)
+		}
+	}
+	for _, signal := range p.Signals {
+		if signal != SignalMetrics && signal != SignalLogs {
+			return p, fmt.Errorf("signal %q is not metrics or logs", signal)
+		}
+	}
+	for _, typ := range p.AcceptSensitiveLogTypes {
+		if !logTypePattern.MatchString(typ) {
+			return p, fmt.Errorf("sensitive log type %q is invalid", typ)
+		}
+	}
+	switch {
+	case hasDuplicate(p.Signals):
+		return p, errors.New("signals contains duplicates")
+	case hasDuplicate(p.AcceptSensitiveLogTypes):
+		return p, errors.New("acceptSensitiveLogTypes contains duplicates")
+	}
+	return p, nil
+}
+
+func (p instanceParameters) consumes(signal string) bool {
+	return len(p.Signals) == 0 || slices.Contains(p.Signals, signal)
+}
+
+func (p instanceParameters) acceptsSensitiveLogType(typ string) bool {
+	return slices.Contains(p.AcceptSensitiveLogTypes, typ)
+}
+
+func hasDuplicate(values []string) bool {
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			return true
+		}
+		seen[value] = struct{}{}
+	}
+	return false
 }
 
 func decodeParameters(raw *runtime.RawExtension) (destinationParameters, error) {

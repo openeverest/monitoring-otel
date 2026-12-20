@@ -95,11 +95,25 @@ func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.Mo
 	if err != nil {
 		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("MonitoringDestination %s: %v", dst.Name, err), nil
 	}
+	instanceParams, err := decodeInstanceParameters(b.Spec.Parameters)
+	if err != nil {
+		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
+	}
 	sources := sourcesOf(in)
 	if sources == nil {
 		return monitoringv1alpha1.ReasonEndpointNotServing, fmt.Sprintf("Instance %s has not published monitoring sources yet", in.Name), nil
 	}
-	podMonitors, err := podMonitorsFor(b, bindingClass(b), sources, params)
+	metricSources := sources
+	if !instanceParams.consumes(SignalMetrics) {
+		copySources := *sources
+		copySources.Metrics = nil
+		metricSources = &copySources
+	}
+	podMonitors, err := podMonitorsFor(b, bindingClass(b), metricSources, params)
+	if err != nil {
+		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
+	}
+	logs, err := selectLogStreams(ctx, r.client, in, sources, instanceParams)
 	if err != nil {
 		return monitoringv1alpha1.ReasonRenderFailed, fmt.Sprintf("Instance %s: %v", in.Name, err), nil
 	}
@@ -107,18 +121,28 @@ func (r *bindingReconciler) render(ctx context.Context, b *monitoringv1alpha1.Mo
 	if err != nil {
 		return monitoringv1alpha1.ReasonApplyFailed, fmt.Sprintf("%v; retrying in %s", err, applyRetryInterval), nil
 	}
-	if len(names) == 0 && len(sources.Logs) == 0 {
-		return monitoringv1alpha1.ReasonEndpointNotServing, fmt.Sprintf("Instance %s publishes no metrics endpoints", in.Name), nil
+	if len(names) == 0 && len(logs.streams) == 0 {
+		message := fmt.Sprintf("Instance %s publishes no metrics endpoints", in.Name)
+		if !instanceParams.consumes(SignalMetrics) {
+			message = fmt.Sprintf("Instance %s publishes no selected log streams", in.Name)
+		}
+		if len(logs.unacceptedSensitiveTypes) > 0 {
+			message += "; accept sensitive log types to collect: " + strings.Join(logs.unacceptedSensitiveTypes, ", ")
+		}
+		return monitoringv1alpha1.ReasonEndpointNotServing, message, nil
 	}
 	configured := make([]string, 0, 2)
 	if len(names) > 0 {
 		configured = append(configured, "PodMonitors "+strings.Join(names, ", "))
 	}
-	if len(sources.Logs) > 0 {
-		configured = append(configured, fmt.Sprintf("%d log stream", len(sources.Logs)))
-		if len(sources.Logs) > 1 {
+	if len(logs.streams) > 0 {
+		configured = append(configured, fmt.Sprintf("%d log stream", len(logs.streams)))
+		if len(logs.streams) > 1 {
 			configured[len(configured)-1] += "s"
 		}
+	}
+	if len(logs.unacceptedSensitiveTypes) > 0 {
+		configured = append(configured, "skipped sensitive log types "+strings.Join(logs.unacceptedSensitiveTypes, ", "))
 	}
 	return monitoringv1alpha1.ReasonConfigured, strings.Join(configured, "; "), nil
 }

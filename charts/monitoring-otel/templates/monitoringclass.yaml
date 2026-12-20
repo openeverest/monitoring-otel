@@ -12,9 +12,8 @@ spec:
   displayName: {{ .Values.class.displayName }}
   description: Runs OpenTelemetry Collectors per destination that scrape published metrics and collect published container log streams, then export both over OTLP.
   extensionManaged:
-    requires:
-      metrics: true
     signals:
+      metrics: {}
       logs: {}
   authModes:
     - name: Anonymous
@@ -71,6 +70,28 @@ spec:
           type: string
           description: Scrape interval as a Prometheus duration (e.g. 30s). Empty uses 30s.
           pattern: '^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$'
+  instanceParametersSchema:
+    openAPIV3Schema:
+      type: object
+      additionalProperties: false
+      properties:
+        signals:
+          type: array
+          description: Signals this Instance entry sends. Empty sends both metrics and logs.
+          uniqueItems: true
+          maxItems: 2
+          items:
+            type: string
+            enum: [metrics, logs]
+        acceptSensitiveLogTypes:
+          type: array
+          description: Sensitive log types this Instance entry explicitly accepts. A stream containing one is collected whole.
+          uniqueItems: true
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 63
+            pattern: '^([a-z0-9.-]+/)?[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
   uiSchema:
     destination:
       componentsOrder: [endpoint, protocol, logsEndpoint, logsProtocol, apiKeyHeader, interval]

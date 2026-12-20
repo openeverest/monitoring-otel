@@ -147,7 +147,15 @@ func (r *destinationReconciler) logSources(ctx context.Context, dst *monitoringv
 		if sources == nil {
 			continue
 		}
-		for _, stream := range sources.Logs {
+		instanceParams, err := decodeInstanceParameters(binding.Spec.Parameters)
+		if err != nil {
+			return nil, fmt.Errorf("decode Instance %s entry parameters: %w", in.Name, err)
+		}
+		logs, err := selectLogStreams(ctx, r.client, in, sources, instanceParams)
+		if err != nil {
+			return nil, err
+		}
+		for _, stream := range logs.streams {
 			source := publishedLogSource{Namespace: in.Namespace, Identity: sources.Identity, Stream: stream}
 			keyBytes, err := json.Marshal(source)
 			if err != nil {
