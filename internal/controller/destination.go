@@ -16,10 +16,13 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,7 +32,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
 	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	contractmonitoring "github.com/openeverest/openeverest/v2/contract/monitoring"
 )
 
 const (
@@ -46,6 +51,7 @@ type destinationReconciler struct {
 	client             client.Client
 	cc                 classController
 	targetAllocatorCRB string
+	logAgentCRB        string
 	collector          collectorOptions
 	probe              exportProbe
 
@@ -100,12 +106,105 @@ func (r *destinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{RequeueAfter: applyRetryInterval}, r.cc.SetDestinationReady(ctx, dst, monitoringv1alpha1.ReasonReadyPending,
 			fmt.Sprintf("apply OpenTelemetryCollector %s: %v; retrying in %s", collector.GetName(), err, applyRetryInterval), "")
 	}
+	logSources, err := r.logSources(ctx, dst)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.syncLogAgent(ctx, dst, logSources); err != nil {
+		return ctrl.Result{RequeueAfter: applyRetryInterval}, r.cc.SetDestinationReady(ctx, dst, monitoringv1alpha1.ReasonReadyPending,
+			fmt.Sprintf("%v; retrying in %s", err, applyRetryInterval), "")
+	}
 
 	reason, message, version, recheck, err := r.readiness(ctx, dst)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: recheck}, r.cc.SetDestinationReady(ctx, dst, reason, message, version)
+}
+
+func (r *destinationReconciler) logSources(ctx context.Context, dst *monitoringv1alpha1.MonitoringDestination) ([]publishedLogSource, error) {
+	bindings := &monitoringv1alpha1.MonitoringBindingList{}
+	if err := r.client.List(ctx, bindings, client.InNamespace(dst.Namespace), client.MatchingLabels{
+		monitoringv1alpha1.BindingDestinationLabel: dst.Name,
+		monitoringv1alpha1.BindingClassLabel:       dst.Spec.ClassRef.Name,
+	}); err != nil {
+		return nil, fmt.Errorf("list bindings for MonitoringDestination %s: %w", dst.Name, err)
+	}
+	unique := map[string]publishedLogSource{}
+	for i := range bindings.Items {
+		binding := &bindings.Items[i]
+		if !contractmonitoring.IsAccepted(binding) {
+			continue
+		}
+		in := &corev1alpha1.Instance{}
+		if err := r.client.Get(ctx, client.ObjectKey{Namespace: binding.Namespace, Name: binding.Spec.InstanceRef.Name}, in); err != nil {
+			if client.IgnoreNotFound(err) == nil {
+				continue
+			}
+			return nil, fmt.Errorf("get Instance %s for binding %s: %w", binding.Spec.InstanceRef.Name, binding.Name, err)
+		}
+		sources := sourcesOf(in)
+		if sources == nil {
+			continue
+		}
+		for _, stream := range sources.Logs {
+			source := publishedLogSource{Namespace: in.Namespace, Identity: sources.Identity, Stream: stream}
+			keyBytes, err := json.Marshal(source)
+			if err != nil {
+				return nil, fmt.Errorf("marshal log source for Instance %s: %w", in.Name, err)
+			}
+			unique[string(keyBytes)] = source
+		}
+	}
+	keys := make([]string, 0, len(unique))
+	for key := range unique {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	out := make([]publishedLogSource, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, unique[key])
+	}
+	return out, nil
+}
+
+func (r *destinationReconciler) syncLogAgent(ctx context.Context, dst *monitoringv1alpha1.MonitoringDestination, sources []publishedLogSource) error {
+	collector := logCollectorFor(dst, sources, r.collector)
+	if len(sources) == 0 {
+		for _, obj := range []client.Object{
+			collector,
+			&unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": rbacv1.SchemeGroupVersion.String(),
+				"kind":       roleBindingKind,
+				keyMetadata: map[string]any{
+					"name": logAgentServiceAccount(dst.Name), keyNamespace: dst.Namespace,
+				},
+			}},
+			&unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": corev1.SchemeGroupVersion.String(),
+				"kind":       "ServiceAccount",
+				keyMetadata: map[string]any{
+					"name": logAgentServiceAccount(dst.Name), keyNamespace: dst.Namespace,
+				},
+			}},
+		} {
+			if err := r.client.Delete(ctx, obj); client.IgnoreNotFound(err) != nil && !meta.IsNoMatchError(err) {
+				return fmt.Errorf("delete unused log agent object %s: %w", obj.GetName(), err)
+			}
+		}
+		return nil
+	}
+	objects := []any{logAgentServiceAccountObject(dst), logAgentRoleBinding(dst, r.logAgentCRB), collector}
+	for _, obj := range objects {
+		u, err := toUnstructured(obj)
+		if err != nil {
+			return err
+		}
+		if err := r.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(FieldOwner), client.ForceOwnership); err != nil {
+			return fmt.Errorf("apply log agent %s %s: %w", u.GetKind(), u.GetName(), err)
+		}
+	}
+	return nil
 }
 
 // readiness derives the destination's Ready condition: Pending until the
@@ -133,6 +232,16 @@ func (r *destinationReconciler) readiness(ctx context.Context, dst *monitoringv1
 	}
 	delta := r.record(client.ObjectKeyFromObject(dst), dst.UID, now)
 	reason, message := readinessFromExports(delta)
+	// A destination that is failing stays failed until a later probe exports
+	// data successfully. Multiple reconciles in one export interval may
+	// otherwise observe the same counters and overwrite the failure with
+	// "nothing exported yet".
+	if delta.Sent == 0 && delta.Failed == 0 {
+		ready := meta.FindStatusCondition(dst.Status.Conditions, monitoringv1alpha1.MonitoringDestinationConditionReady)
+		if ready != nil && ready.Status == metav1.ConditionFalse && ready.ObservedGeneration == dst.Generation {
+			return monitoringv1alpha1.ReadyReason(ready.Reason), ready.Message, version, readyRecheckInterval, nil
+		}
+	}
 	return reason, fmt.Sprintf("collector %s: %s", name, message), version, readyRecheckInterval, nil
 }
 

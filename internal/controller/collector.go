@@ -44,6 +44,31 @@ const (
 	// defaultScrapeInterval is used when the destination sets no interval.
 	defaultScrapeInterval = "30s"
 
+	internalOTLPPort = 4317
+
+	keyBatch              = "batch"
+	keyConfig             = "config"
+	keyExporters          = "exporters"
+	keyExtensions         = "extensions"
+	keyFileStorageLogs    = "file_storage/logs"
+	keyFrom               = "from"
+	keyKey                = "key"
+	keyLogs               = "logs"
+	keyMemory             = "memory"
+	keyMemoryLimiter      = "memory_limiter"
+	keyMetadata           = "metadata"
+	keyMove               = "move"
+	keyMountPath          = "mountPath"
+	keyNamespace          = "namespace"
+	keyPath               = "path"
+	keyPodSecurityContext = "podSecurityContext"
+	keyProcessors         = "processors"
+	keyReceivers          = "receivers"
+	keyRunAsNonRoot       = "runAsNonRoot"
+	keySecurityContext    = "securityContext"
+	keyType               = "type"
+	roleBindingKind       = "RoleBinding"
+
 	caMountPath = "/etc/openeverest/destination-ca"
 	caFileName  = "ca.crt"
 
@@ -94,14 +119,23 @@ func podMonitorSelectorFor(dst *monitoringv1alpha1.MonitoringDestination) map[st
 // to the destination. Credentials reach the collector as environment
 // variables referencing the destination's Secret; the controller never
 // reads it.
-func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinationParameters, opts collectorOptions) (*unstructured.Unstructured, error) {
-	exporterName, exporter, err := exporterFor(dst, params)
+func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinationParameters, opts collectorOptions) (*unstructured.Unstructured, error) { //nolint:funlen // renders one declarative collector spec
+	metricsExporterName, metricsExporter, err := exporterFor(
+		dst, params.Endpoint, params.Protocol, params.Headers, params.APIKeyHeader, params.Compression, params.insecureTransport(), false,
+	)
+	if err != nil {
+		return nil, err
+	}
+	logsExporterName, logsExporter, err := exporterFor(
+		dst, params.effectiveLogsEndpoint(), params.effectiveLogsProtocol(), params.effectiveLogsHeaders(), params.APIKeyHeader, params.Compression, params.logsInsecureTransport(), true,
+	)
 	if err != nil {
 		return nil, err
 	}
 	extensions, extensionNames := authExtensionsFor(dst.Spec.Authentication.Mode)
 	if len(extensionNames) > 0 {
-		exporter["auth"] = map[string]any{"authenticator": extensionNames[0]}
+		metricsExporter["auth"] = map[string]any{"authenticator": extensionNames[0]}
+		logsExporter["auth"] = map[string]any{"authenticator": extensionNames[0]}
 	}
 
 	spec := map[string]any{
@@ -109,12 +143,17 @@ func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinat
 		"replicas":        int64(1),
 		"targetAllocator": targetAllocatorFor(dst, params, opts),
 		"resources": map[string]any{
-			"requests": map[string]any{"cpu": "50m", "memory": "128Mi"},
-			"limits":   map[string]any{"memory": "512Mi"},
+			"requests": map[string]any{"cpu": "50m", keyMemory: "128Mi"},
+			"limits":   map[string]any{keyMemory: "512Mi"},
 		},
-		"config":             collectorConfig(exporterName, exporter, extensions, extensionNames),
-		"podSecurityContext": restrictedPodSecurityContext(),
-		"securityContext":    restrictedContainerSecurityContext(),
+		"ports": []any{map[string]any{
+			"name":     "otlp",
+			"port":     int64(internalOTLPPort),
+			"protocol": "TCP",
+		}},
+		keyConfig:             collectorConfig(metricsExporterName, metricsExporter, logsExporterName, logsExporter, extensions, extensionNames),
+		keyPodSecurityContext: restrictedPodSecurityContext(),
+		keySecurityContext:    restrictedContainerSecurityContext(),
 	}
 	if opts.Image != "" {
 		spec["image"] = opts.Image
@@ -127,10 +166,10 @@ func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinat
 			"name": "destination-ca",
 			"secret": map[string]any{
 				"secretName": ca.Name,
-				"items":      []any{map[string]any{"key": ca.Key, "path": caFileName}},
+				"items":      []any{map[string]any{keyKey: ca.Key, keyPath: caFileName}},
 			},
 		}}
-		spec["volumeMounts"] = []any{map[string]any{"name": "destination-ca", "mountPath": caMountPath, "readOnly": true}}
+		spec["volumeMounts"] = []any{map[string]any{"name": "destination-ca", keyMountPath: caMountPath, "readOnly": true}}
 	}
 
 	u := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
@@ -166,8 +205,8 @@ func targetAllocatorFor(dst *monitoringv1alpha1.MonitoringDestination, params de
 			// v1beta1 requires both selectors; no ServiceMonitor carries these labels.
 			"serviceMonitorSelector": map[string]any{"matchLabels": selector},
 		},
-		"podSecurityContext": restrictedPodSecurityContext(),
-		"securityContext":    restrictedContainerSecurityContext(),
+		keyPodSecurityContext: restrictedPodSecurityContext(),
+		keySecurityContext:    restrictedContainerSecurityContext(),
 	}
 	if opts.TargetAllocatorMTLS {
 		ta["mtls"] = map[string]any{keyEnabled: true}
@@ -181,8 +220,8 @@ func targetAllocatorFor(dst *monitoringv1alpha1.MonitoringDestination, params de
 // restricted-v2 SCC assigns IDs from the namespace's range.
 func restrictedPodSecurityContext() map[string]any {
 	return map[string]any{
-		"runAsNonRoot":   true,
-		"seccompProfile": map[string]any{"type": "RuntimeDefault"},
+		keyRunAsNonRoot:  true,
+		"seccompProfile": map[string]any{keyType: "RuntimeDefault"},
 	}
 }
 
@@ -197,27 +236,38 @@ func restrictedContainerSecurityContext() map[string]any {
 
 // collectorConfig is the collector pipeline: the prometheus receiver fed by
 // the target allocator, then memory_limiter and batch, then the exporter.
-func collectorConfig(exporterName string, exporter, extensions map[string]any, extensionNames []string) map[string]any {
+func collectorConfig(metricsExporterName string, metricsExporter map[string]any, logsExporterName string, logsExporter map[string]any, extensions map[string]any, extensionNames []string) map[string]any {
 	return map[string]any{
-		"extensions": extensions,
-		"receivers": map[string]any{
-			"prometheus": map[string]any{"config": map[string]any{"scrape_configs": []any{}}},
+		keyExtensions: extensions,
+		keyReceivers: map[string]any{
+			"prometheus": map[string]any{keyConfig: map[string]any{"scrape_configs": []any{}}},
+			"otlp/logs": map[string]any{"protocols": map[string]any{
+				"grpc": map[string]any{"endpoint": fmt.Sprintf("0.0.0.0:%d", internalOTLPPort)},
+			}},
 		},
-		"processors": map[string]any{
-			"memory_limiter": map[string]any{"check_interval": "1s", "limit_percentage": int64(80), "spike_limit_percentage": int64(20)},
-			"batch":          map[string]any{},
+		keyProcessors: map[string]any{
+			keyMemoryLimiter: map[string]any{"check_interval": "1s", "limit_percentage": int64(80), "spike_limit_percentage": int64(20)},
+			keyBatch:         map[string]any{},
 		},
-		"exporters": map[string]any{exporterName: exporter},
+		keyExporters: map[string]any{
+			metricsExporterName: metricsExporter,
+			logsExporterName:    logsExporter,
+		},
 		"service": map[string]any{
 			// detailed adds error.type to the exporter failure counters,
 			// which tells rejected credentials apart from other failures.
-			"telemetry":  map[string]any{"metrics": map[string]any{"level": "detailed"}},
-			"extensions": toAnySlice(extensionNames),
+			"telemetry":   map[string]any{"metrics": map[string]any{"level": "detailed"}},
+			keyExtensions: toAnySlice(extensionNames),
 			"pipelines": map[string]any{
 				"metrics": map[string]any{
-					"receivers":  []any{"prometheus"},
-					"processors": []any{"memory_limiter", "batch"},
-					"exporters":  []any{exporterName},
+					keyReceivers:  []any{"prometheus"},
+					keyProcessors: []any{keyMemoryLimiter, keyBatch},
+					keyExporters:  []any{metricsExporterName},
+				},
+				keyLogs: map[string]any{
+					keyReceivers:  []any{"otlp/logs"},
+					keyProcessors: []any{keyMemoryLimiter, keyBatch},
+					keyExporters:  []any{logsExporterName},
 				},
 			},
 		},
@@ -225,42 +275,46 @@ func collectorConfig(exporterName string, exporter, extensions map[string]any, e
 }
 
 // exporterFor renders the OTLP exporter of the destination.
-func exporterFor(dst *monitoringv1alpha1.MonitoringDestination, params destinationParameters) (string, map[string]any, error) {
+func exporterFor(dst *monitoringv1alpha1.MonitoringDestination, endpoint string, protocol Protocol, destinationHeaders map[string]string, apiKeyHeader, compression string, insecure, logs bool) (string, map[string]any, error) {
 	exporter := map[string]any{}
 	name := "otlp/destination"
-	switch params.Protocol {
+	suffix := "destination"
+	if logs {
+		suffix = "logs"
+	}
+	switch protocol {
 	case ProtocolHTTP:
-		name = "otlphttp/destination"
-		exporter["endpoint"] = params.Endpoint
+		name = "otlphttp/" + suffix
+		exporter["endpoint"] = endpoint
 	case ProtocolGRPC:
-		u, err := url.Parse(params.Endpoint)
+		name = "otlp/" + suffix
+		u, err := url.Parse(endpoint)
 		if err != nil {
 			return "", nil, fmt.Errorf("parse endpoint: %w", err)
 		}
 		exporter["endpoint"] = u.Host
 	}
-	compression := params.Compression
 	if compression == "" {
 		compression = "gzip"
 	}
 	exporter["compression"] = compression
 
 	headers := map[string]any{}
-	for k, v := range params.Headers {
+	for k, v := range destinationHeaders {
 		headers[k] = v
 	}
 	if dst.Spec.Authentication.Mode == AuthModeAPIKey {
-		if params.APIKeyHeader == "" {
+		if apiKeyHeader == "" {
 			return "", nil, fmt.Errorf("authentication mode %s needs the apiKeyHeader parameter", AuthModeAPIKey)
 		}
-		headers[params.APIKeyHeader] = "${env:" + envAPIKey + "}"
+		headers[apiKeyHeader] = "${env:" + envAPIKey + "}"
 	}
 	if len(headers) > 0 {
 		exporter["headers"] = headers
 	}
 
 	tls := map[string]any{}
-	if params.insecureTransport() {
+	if insecure {
 		tls["insecure"] = true
 	}
 	if dst.Spec.TLS != nil && dst.Spec.TLS.InsecureSkipVerify {

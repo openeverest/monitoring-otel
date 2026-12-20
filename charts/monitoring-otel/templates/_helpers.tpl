@@ -56,3 +56,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "monitoring-otel.targetAllocatorClusterRole" -}}
 {{- printf "%s-target-allocator" (include "monitoring-otel.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
+
+{{- define "monitoring-otel.logAgentClusterRole" -}}
+{{- printf "%s-log-agent" (include "monitoring-otel.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
