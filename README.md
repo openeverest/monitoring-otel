@@ -1,9 +1,5 @@
 # monitoring-otel
 
-> [!WARNING]
-> **Experimental.** This repository is an experiment in sending OpenEverest metrics and logs over OTLP.
-> The design, CRD usage, chart values and defaults will change. Not for production use.
-
 Send the metrics and published container log streams of [OpenEverest](https://github.com/openeverest/openeverest) database
 instances to any [OTLP](https://opentelemetry.io/docs/specs/otlp/) receiver: Grafana Cloud,
 Datadog, Elastic, Honeycomb, an OpenTelemetry Collector you run, or Prometheus, Mimir and
