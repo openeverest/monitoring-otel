@@ -29,18 +29,18 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	common "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	common "github.com/openeverest/openeverest/api/v2/common/v1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
 )
 
-func authenticatedDestination(mode, parameters string) *monitoringv1alpha1.MonitoringDestination {
+func authenticatedDestination(mode, parameters string) *monitoringv1.MonitoringDestination {
 	dst := testDestination(parameters)
 	dst.UID = "d-uid"
 	dst.Spec.Authentication = common.Authentication{Mode: mode, CredentialsSecretRef: &common.SecretRef{Name: "otlp-credentials"}}
 	return dst
 }
 
-func renderCollector(t *testing.T, dst *monitoringv1alpha1.MonitoringDestination, opts collectorOptions) map[string]any {
+func renderCollector(t *testing.T, dst *monitoringv1.MonitoringDestination, opts collectorOptions) map[string]any {
 	t.Helper()
 	params, err := decodeParameters(dst.Spec.Parameters)
 	require.NoError(t, err)
@@ -91,8 +91,8 @@ func TestCollectorForBasicAuthOverGRPC(t *testing.T) {
 		"the allocator only discovers in the destination's namespace")
 	assert.Equal(t, true, nested(t, obj, "spec", "targetAllocator", "prometheusCR", "denyFSAccessThroughSMs"))
 	assert.Equal(t, map[string]any{"matchLabels": map[string]any{
-		monitoringv1alpha1.BindingDestinationLabel: "otlp",
-		monitoringv1alpha1.BindingClassLabel:       "opentelemetry",
+		monitoringv1.BindingDestinationLabel: "otlp",
+		monitoringv1.BindingClassLabel:       "opentelemetry",
 	}}, nested(t, obj, "spec", "targetAllocator", "prometheusCR", "podMonitorSelector"))
 }
 
@@ -281,14 +281,14 @@ func TestReadinessFromExports(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		delta exportCounters
-		want  monitoringv1alpha1.ReadyReason
+		want  monitoringv1.ReadyReason
 	}{
-		{exportCounters{}, monitoringv1alpha1.ReasonReady},
-		{exportCounters{Sent: 10}, monitoringv1alpha1.ReasonReady},
-		{exportCounters{Sent: 10, Failed: 2}, monitoringv1alpha1.ReasonReady},
-		{exportCounters{Failed: 2}, monitoringv1alpha1.ReasonUnreachable},
-		{exportCounters{Failed: 2, Rejected: 2}, monitoringv1alpha1.ReasonUnauthorized},
-		{exportCounters{Sent: 1, Failed: 2, Rejected: 2}, monitoringv1alpha1.ReasonReady},
+		{exportCounters{}, monitoringv1.ReasonReady},
+		{exportCounters{Sent: 10}, monitoringv1.ReasonReady},
+		{exportCounters{Sent: 10, Failed: 2}, monitoringv1.ReasonReady},
+		{exportCounters{Failed: 2}, monitoringv1.ReasonUnreachable},
+		{exportCounters{Failed: 2, Rejected: 2}, monitoringv1.ReasonUnauthorized},
+		{exportCounters{Sent: 1, Failed: 2, Rejected: 2}, monitoringv1.ReasonReady},
 	}
 	for _, tt := range tests {
 		got, _ := readinessFromExports(tt.delta)
@@ -328,11 +328,11 @@ otelcol_exporter_send_failed_metric_points_total{exporter="otlp/destination",err
 	assert.Equal(t, exportCounters{Sent: 120, Failed: 10, Rejected: 6}, got)
 }
 
-func acceptedDestination(parameters string) *monitoringv1alpha1.MonitoringDestination {
+func acceptedDestination(parameters string) *monitoringv1.MonitoringDestination {
 	dst := testDestination(parameters)
 	dst.UID = "d-uid"
 	dst.Status.Conditions = []metav1.Condition{{
-		Type: monitoringv1alpha1.MonitoringDestinationConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 1,
+		Type: monitoringv1.MonitoringDestinationConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 1,
 		Reason: "Accepted", LastTransitionTime: metav1.Now(),
 	}}
 	return dst
@@ -340,10 +340,10 @@ func acceptedDestination(parameters string) *monitoringv1alpha1.MonitoringDestin
 
 func destinationReady(t *testing.T, c client.Client) *metav1.Condition {
 	t.Helper()
-	dst := &monitoringv1alpha1.MonitoringDestination{}
+	dst := &monitoringv1.MonitoringDestination{}
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: "otlp"}, dst))
 	for i := range dst.Status.Conditions {
-		if dst.Status.Conditions[i].Type == monitoringv1alpha1.MonitoringDestinationConditionReady {
+		if dst.Status.Conditions[i].Type == monitoringv1.MonitoringDestinationConditionReady {
 			return &dst.Status.Conditions[i]
 		}
 	}
@@ -363,7 +363,7 @@ func TestDestinationReconcilerRunsACollectorAndReportsExports(t *testing.T) {
 	res, err := r.Reconcile(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, startingRecheckInterval, res.RequeueAfter)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonReadyPending), destinationReady(t, c).Reason, "Pending until the operator reports a running collector")
+	assert.Equal(t, string(monitoringv1.ReasonReadyPending), destinationReady(t, c).Reason, "Pending until the operator reports a running collector")
 
 	rb := &unstructured.Unstructured{}
 	rb.SetGroupVersionKind(schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "RoleBinding"})
@@ -382,13 +382,13 @@ func TestDestinationReconcilerRunsACollectorAndReportsExports(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, readyRecheckInterval, res.RequeueAfter)
 	ready := destinationReady(t, c)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonUnreachable), ready.Reason)
+	assert.Equal(t, string(monitoringv1.ReasonUnreachable), ready.Reason)
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
 
 	_, err = r.Reconcile(t.Context(), req)
 	require.NoError(t, err)
 	ready = destinationReady(t, c)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonUnreachable), ready.Reason, "no new counters do not clear a failed destination")
+	assert.Equal(t, string(monitoringv1.ReasonUnreachable), ready.Reason, "no new counters do not clear a failed destination")
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
 
 	probed = exportCounters{Sent: 400, Failed: 50}
@@ -407,7 +407,7 @@ func TestDestinationReconcilerWaitsForCoreToAccept(t *testing.T) {
 	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Namespace: testNamespace, Name: "otlp"}})
 	require.NoError(t, err)
 
-	assert.Equal(t, string(monitoringv1alpha1.ReasonReadyPending), destinationReady(t, c).Reason)
+	assert.Equal(t, string(monitoringv1.ReasonReadyPending), destinationReady(t, c).Reason)
 	collectors := &unstructured.UnstructuredList{}
 	collectors.SetGroupVersionKind(schema.GroupVersionKind{Group: "opentelemetry.io", Version: "v1beta1", Kind: "OpenTelemetryCollectorList"})
 	require.NoError(t, c.List(t.Context(), collectors))

@@ -21,19 +21,19 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 )
 
 type logStreamSelection struct {
-	streams                  []corev1alpha1.LogStream
+	streams                  []oecorev1.LogStream
 	unacceptedSensitiveTypes []string
 }
 
 func selectLogStreams(
 	ctx context.Context,
 	c client.Client,
-	in *corev1alpha1.Instance,
-	sources *corev1alpha1.MonitoringSources,
+	in *oecorev1.Instance,
+	sources *oecorev1.MonitoringSources,
 	params instanceParameters,
 ) (logStreamSelection, error) {
 	selection := logStreamSelection{}
@@ -41,7 +41,7 @@ func selectLogStreams(
 		return selection, nil
 	}
 
-	provider := &corev1alpha1.Provider{}
+	provider := &oecorev1.Provider{}
 	if err := c.Get(ctx, client.ObjectKey{Name: in.Spec.ProviderRef.Name}, provider); err != nil {
 		return selection, fmt.Errorf("get Provider %q: %w", in.Spec.ProviderRef.Name, err)
 	}
@@ -70,7 +70,7 @@ func selectLogStreams(
 	return selection, nil
 }
 
-func declaredLogTypes(in *corev1alpha1.Instance, provider *corev1alpha1.Provider, component string) ([]corev1alpha1.MonitoringLogType, error) {
+func declaredLogTypes(in *oecorev1.Instance, provider *oecorev1.Provider, component string) ([]oecorev1.MonitoringLogType, error) {
 	componentType := in.Spec.Components[component].Type
 	if componentType == "" {
 		componentType = provider.Spec.Components[component].Type
@@ -86,10 +86,10 @@ func declaredLogTypes(in *corev1alpha1.Instance, provider *corev1alpha1.Provider
 	return logs.Types, nil
 }
 
-func sensitiveTypes(stream corev1alpha1.LogStream, declared []corev1alpha1.MonitoringLogType) ([]string, error) {
+func sensitiveTypes(stream oecorev1.LogStream, declared []oecorev1.MonitoringLogType) ([]string, error) {
 	var sensitive []string
 	for _, typ := range stream.Types {
-		i := slices.IndexFunc(declared, func(candidate corev1alpha1.MonitoringLogType) bool {
+		i := slices.IndexFunc(declared, func(candidate oecorev1.MonitoringLogType) bool {
 			return candidate.Type == typ
 		})
 		if i < 0 {

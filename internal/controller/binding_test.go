@@ -18,10 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -43,10 +39,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 
-	common "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/monitoring"
+	common "github.com/openeverest/openeverest/api/v2/common/v1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	"github.com/openeverest/openeverest/api/v2/crds"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/monitoring"
 )
 
 // crdModels holds the OpenAPI models of the monitoring CRDs shipped with the
@@ -54,14 +51,9 @@ import (
 var crdModels = sync.OnceValues(loadCRDModels) //nolint:gochecknoglobals // parsed once per test binary
 
 func loadCRDModels() (map[string]*spec.Schema, error) {
-	out, err := exec.CommandContext(context.Background(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/openeverest/openeverest/v2").Output()
-	if err != nil {
-		return nil, err
-	}
-	crds := os.DirFS(filepath.Join(strings.TrimSpace(string(out)), "config", "crd", "bases"))
 	models := map[string]*spec.Schema{}
 	for _, plural := range []string{"monitoringclasses", "monitoringdestinations", "monitoringbindings"} {
-		raw, err := fs.ReadFile(crds, "monitoring.openeverest.io_"+plural+".yaml")
+		raw, err := fs.ReadFile(crds.CRDs, "monitoring.openeverest.io_"+plural+".yaml")
 		if err != nil {
 			return nil, err
 		}
@@ -101,17 +93,17 @@ func crdTypeConverter(t *testing.T) managedfields.TypeConverter { //nolint:iretu
 func newFakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) client.Client { //nolint:ireturn // the fake is used through the client interface
 	t.Helper()
 	s := runtime.NewScheme()
-	require.NoError(t, corev1alpha1.AddToScheme(s))
-	require.NoError(t, monitoringv1alpha1.AddToScheme(s))
+	require.NoError(t, oecorev1.AddToScheme(s))
+	require.NoError(t, monitoringv1.AddToScheme(s))
 	b := fake.NewClientBuilder().
 		WithScheme(s).
 		WithTypeConverters(crdTypeConverter(t), managedfields.NewDeducedTypeConverter()).
 		WithObjects(objs...).
 		WithStatusSubresource(
-			&corev1alpha1.Instance{},
-			&monitoringv1alpha1.MonitoringClass{},
-			&monitoringv1alpha1.MonitoringDestination{},
-			&monitoringv1alpha1.MonitoringBinding{},
+			&oecorev1.Instance{},
+			&monitoringv1.MonitoringClass{},
+			&monitoringv1.MonitoringDestination{},
+			&monitoringv1.MonitoringBinding{},
 		)
 	if funcs != nil {
 		b = b.WithInterceptorFuncs(*funcs)
@@ -127,29 +119,29 @@ func testController(c client.Client) monitoring.ClassController {
 	return monitoring.ClassController{Client: c, FieldOwner: FieldOwner, ControllerName: testControllerName}
 }
 
-func testClass() *monitoringv1alpha1.MonitoringClass {
-	return &monitoringv1alpha1.MonitoringClass{
+func testClass() *monitoringv1.MonitoringClass {
+	return &monitoringv1.MonitoringClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "opentelemetry", Generation: 1},
-		Spec: monitoringv1alpha1.MonitoringClassSpec{
+		Spec: monitoringv1.MonitoringClassSpec{
 			ControllerName:   testControllerName,
-			ExtensionManaged: &monitoringv1alpha1.ExtensionManagedFulfilment{},
+			ExtensionManaged: &monitoringv1.ExtensionManagedFulfilment{},
 			AuthModes:        []common.AuthMode{{Name: common.AuthModeAnonymous}},
 		},
 	}
 }
 
 // otherControllerClass is a class claimed by another controller.
-func otherControllerClass() *monitoringv1alpha1.MonitoringClass {
+func otherControllerClass() *monitoringv1.MonitoringClass {
 	class := testClass()
 	class.Name = "opentelemetry-other"
 	class.Spec.ControllerName = "example.com/otel"
 	return class
 }
 
-func testDestination(parameters string) *monitoringv1alpha1.MonitoringDestination {
-	dst := &monitoringv1alpha1.MonitoringDestination{
+func testDestination(parameters string) *monitoringv1.MonitoringDestination {
+	dst := &monitoringv1.MonitoringDestination{
 		ObjectMeta: metav1.ObjectMeta{Name: "otlp", Namespace: testNamespace, Generation: 1},
-		Spec: monitoringv1alpha1.MonitoringDestinationSpec{
+		Spec: monitoringv1.MonitoringDestinationSpec{
 			ClassRef:       common.ObjectRef{Name: "opentelemetry"},
 			Authentication: common.Authentication{Mode: common.AuthModeAnonymous},
 		},
@@ -161,46 +153,46 @@ func testDestination(parameters string) *monitoringv1alpha1.MonitoringDestinatio
 	return dst
 }
 
-func testInstance(metrics ...corev1alpha1.MetricsEndpoint) *corev1alpha1.Instance {
-	return &corev1alpha1.Instance{
+func testInstance(metrics ...oecorev1.MetricsEndpoint) *oecorev1.Instance {
+	return &oecorev1.Instance{
 		ObjectMeta: metav1.ObjectMeta{Name: "orders", Namespace: testNamespace},
-		Spec:       corev1alpha1.InstanceSpec{ProviderRef: common.ObjectRef{Name: "percona-xtradb-cluster"}},
-		Status: corev1alpha1.InstanceStatus{Monitoring: &corev1alpha1.InstanceMonitoringStatus{
-			Sources: &corev1alpha1.MonitoringSources{
+		Spec:       oecorev1.InstanceSpec{ProviderRef: common.ObjectRef{Name: "percona-xtradb-cluster"}},
+		Status: oecorev1.InstanceStatus{Monitoring: &oecorev1.InstanceMonitoringStatus{
+			Sources: &oecorev1.MonitoringSources{
 				Identity:    testIdentity(),
-				Credentials: []corev1alpha1.MonitoringCredential{{Profile: "metrics", SecretRef: common.SecretRef{Name: "orders-monitoring-metrics"}}},
+				Credentials: []oecorev1.MonitoringCredential{{Profile: "metrics", SecretRef: common.SecretRef{Name: "orders-monitoring-metrics"}}},
 				Metrics:     metrics,
 			},
 		}},
 	}
 }
 
-func engineEndpoint() corev1alpha1.MetricsEndpoint {
-	return corev1alpha1.MetricsEndpoint{
+func engineEndpoint() oecorev1.MetricsEndpoint {
+	return oecorev1.MetricsEndpoint{
 		Component: "engine", Kind: "mysql", PodSelector: engineSelector(), Port: intstr.FromString("metrics"),
-		Auth: &corev1alpha1.MetricsEndpointAuth{CredentialProfile: "metrics"},
+		Auth: &oecorev1.MetricsEndpointAuth{CredentialProfile: "metrics"},
 	}
 }
 
-func proxyEndpoint() corev1alpha1.MetricsEndpoint {
-	return corev1alpha1.MetricsEndpoint{
+func proxyEndpoint() oecorev1.MetricsEndpoint {
+	return oecorev1.MetricsEndpoint{
 		Component: "proxy", Kind: "haproxy", Port: intstr.FromInt32(8404),
-		PodSelector: map[string]string{monitoringv1alpha1.BindingInstanceLabel: "orders", "app.kubernetes.io/component": "haproxy"},
+		PodSelector: map[string]string{monitoringv1.BindingInstanceLabel: "orders", "app.kubernetes.io/component": "haproxy"},
 	}
 }
 
 func acceptedCondition(generation int64) metav1.Condition {
 	return metav1.Condition{
-		Type: monitoringv1alpha1.MonitoringBindingConditionAccepted, Status: metav1.ConditionTrue, Reason: monitoringv1alpha1.ReasonAccepted,
+		Type: monitoringv1.MonitoringBindingConditionAccepted, Status: metav1.ConditionTrue, Reason: monitoringv1.ReasonAccepted,
 		ObservedGeneration: generation, LastTransitionTime: metav1.Now(),
 	}
 }
 
-func acceptedBinding() *monitoringv1alpha1.MonitoringBinding {
+func acceptedBinding() *monitoringv1.MonitoringBinding {
 	return bindingWithConditions(acceptedCondition(1))
 }
 
-func bindingWithConditions(conditions ...metav1.Condition) *monitoringv1alpha1.MonitoringBinding {
+func bindingWithConditions(conditions ...metav1.Condition) *monitoringv1.MonitoringBinding {
 	b := testBinding()
 	b.Status.Conditions = conditions
 	return b
@@ -208,8 +200,8 @@ func bindingWithConditions(conditions ...metav1.Condition) *monitoringv1alpha1.M
 
 func rejectedCondition() metav1.Condition {
 	return metav1.Condition{
-		Type: monitoringv1alpha1.MonitoringBindingConditionAccepted, Status: metav1.ConditionFalse, ObservedGeneration: 1,
-		Reason: monitoringv1alpha1.ReasonDestinationNotFound, Message: `MonitoringDestination "otlp" not found`, LastTransitionTime: metav1.Now(),
+		Type: monitoringv1.MonitoringBindingConditionAccepted, Status: metav1.ConditionFalse, ObservedGeneration: 1,
+		Reason: monitoringv1.ReasonDestinationNotFound, Message: `MonitoringDestination "otlp" not found`, LastTransitionTime: metav1.Now(),
 	}
 }
 
@@ -220,9 +212,9 @@ func podMonitorOwnedBy(name, binding string, uid types.UID) *unstructured.Unstru
 	pm.SetKind("PodMonitor")
 	pm.SetNamespace(testNamespace)
 	pm.SetName(name)
-	pm.SetLabels(map[string]string{monitoringv1alpha1.BindingInstanceLabel: "orders", monitoringv1alpha1.BindingClassLabel: "opentelemetry"})
+	pm.SetLabels(map[string]string{monitoringv1.BindingInstanceLabel: "orders", monitoringv1.BindingClassLabel: "opentelemetry"})
 	pm.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: "monitoring.openeverest.io/v1alpha1", Kind: "MonitoringBinding", Name: binding, UID: uid, Controller: new(true),
+		APIVersion: "monitoring.openeverest.io/v1", Kind: "MonitoringBinding", Name: binding, UID: uid, Controller: new(true),
 	}})
 	return pm
 }
@@ -237,7 +229,7 @@ func reconcileBinding(t *testing.T, c client.Client) ctrl.Result {
 
 func bindingCondition(t *testing.T, c client.Client, condType string) *metav1.Condition {
 	t.Helper()
-	b := &monitoringv1alpha1.MonitoringBinding{}
+	b := &monitoringv1.MonitoringBinding{}
 	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: testBindingName}, b))
 	return meta.FindStatusCondition(b.Status.Conditions, condType)
 }
@@ -274,7 +266,7 @@ func TestReconcileAppliesPodMonitorsAndReportsConfigured(t *testing.T) {
 	live := livePodMonitors(t, c)
 	require.Len(t, live, 2)
 	engine := live[testBindingName+"-engine"]
-	assert.Equal(t, "otlp", engine.Labels[monitoringv1alpha1.BindingDestinationLabel])
+	assert.Equal(t, "otlp", engine.Labels[monitoringv1.BindingDestinationLabel])
 	require.Len(t, engine.OwnerReferences, 1)
 	assert.Equal(t, testBindingUID, engine.OwnerReferences[0].UID)
 	require.Len(t, engine.Spec.PodMetricsEndpoints, 1)
@@ -285,12 +277,12 @@ func TestReconcileAppliesPodMonitorsAndReportsConfigured(t *testing.T) {
 	require.Len(t, proxy.Spec.PodMetricsEndpoints, 1)
 	assert.Equal(t, int32(8404), proxy.Spec.PodMetricsEndpoints[0].PortNumber)
 
-	configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+	configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 	require.NotNil(t, configured)
 	assert.Equal(t, metav1.ConditionTrue, configured.Status)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonConfigured), configured.Reason)
+	assert.Equal(t, string(monitoringv1.ReasonConfigured), configured.Reason)
 	assert.Equal(t, "PodMonitors "+testBindingName+"-engine, "+testBindingName+"-proxy", configured.Message)
-	accepted := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionAccepted)
+	accepted := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionAccepted)
 	require.NotNil(t, accepted)
 	assert.Equal(t, metav1.ConditionTrue, accepted.Status, "core's Accepted condition survives the controller's apply")
 }
@@ -304,18 +296,18 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 		},
 	}
 	wasConfigured := metav1.Condition{
-		Type: monitoringv1alpha1.MonitoringBindingConditionConfigured, Status: metav1.ConditionTrue, ObservedGeneration: 1,
-		Reason: string(monitoringv1alpha1.ReasonConfigured), LastTransitionTime: metav1.Now(),
+		Type: monitoringv1.MonitoringBindingConditionConfigured, Status: metav1.ConditionTrue, ObservedGeneration: 1,
+		Reason: string(monitoringv1.ReasonConfigured), LastTransitionTime: metav1.Now(),
 	}
 
 	tests := []struct {
 		name        string
-		binding     *monitoringv1alpha1.MonitoringBinding
-		destination *monitoringv1alpha1.MonitoringDestination
-		instance    *corev1alpha1.Instance
+		binding     *monitoringv1.MonitoringBinding
+		destination *monitoringv1.MonitoringDestination
+		instance    *oecorev1.Instance
 		funcs       *interceptor.Funcs
 		wantStatus  metav1.ConditionStatus
-		wantReason  monitoringv1alpha1.ConfiguredReason
+		wantReason  monitoringv1.ConfiguredReason
 		wantMessage string
 		wantRequeue bool
 	}{
@@ -325,7 +317,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			destination: testDestination(`{"endpoint":"otlp.example.com:4317"}`),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `MonitoringDestination otlp: endpoint "otlp.example.com:4317" is not an http:// or https:// URL`,
 		},
 		{
@@ -333,7 +325,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			binding:     acceptedBinding(),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `get MonitoringDestination "otlp"`,
 		},
 		{
@@ -342,19 +334,19 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			destination: testDestination(""),
 			instance:    testInstance(),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonEndpointNotServing,
+			wantReason:  monitoringv1.ReasonEndpointNotServing,
 			wantMessage: "Instance orders publishes no metrics endpoints",
 		},
 		{
 			name:        "endpoint naming an unpublished credential profile",
 			binding:     acceptedBinding(),
 			destination: testDestination(""),
-			instance: testInstance(corev1alpha1.MetricsEndpoint{
+			instance: testInstance(oecorev1.MetricsEndpoint{
 				Component: "engine", Kind: "mysql", PodSelector: engineSelector(), Port: intstr.FromString("metrics"),
-				Auth: &corev1alpha1.MetricsEndpointAuth{CredentialProfile: qanProfile},
+				Auth: &oecorev1.MetricsEndpointAuth{CredentialProfile: qanProfile},
 			}),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `credential profile "queryAnalytics" is not published by the Instance`,
 		},
 		{
@@ -364,7 +356,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			instance:    testInstance(engineEndpoint()),
 			funcs:       noPodMonitorCRD,
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonApplyFailed,
+			wantReason:  monitoringv1.ReasonApplyFailed,
 			wantMessage: `apply PodMonitor ` + testBindingName + `-engine: no matches for kind "PodMonitor"`,
 			wantRequeue: true,
 		},
@@ -374,7 +366,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			destination: testDestination(""),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionUnknown,
-			wantReason:  monitoringv1alpha1.ReasonPending,
+			wantReason:  monitoringv1.ReasonPending,
 			wantMessage: "waiting for the binding to be accepted",
 		},
 		{
@@ -383,7 +375,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			destination: testDestination(""),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionUnknown,
-			wantReason:  monitoringv1alpha1.ReasonPending,
+			wantReason:  monitoringv1.ReasonPending,
 			wantMessage: "waiting for the binding to be accepted",
 		},
 		{
@@ -391,7 +383,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			binding:     bindingWithConditions(rejectedCondition()),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonNotAccepted,
+			wantReason:  monitoringv1.ReasonNotAccepted,
 			wantMessage: `binding not accepted: DestinationNotFound: MonitoringDestination "otlp" not found`,
 		},
 		{
@@ -399,7 +391,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 			binding:     bindingWithConditions(rejectedCondition(), wasConfigured),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonNotAccepted,
+			wantReason:  monitoringv1.ReasonNotAccepted,
 			wantMessage: `binding not accepted: DestinationNotFound: MonitoringDestination "otlp" not found`,
 		},
 	}
@@ -414,7 +406,7 @@ func TestReconcileReportsWhyNothingIsConfigured(t *testing.T) {
 
 			res := reconcileBinding(t, c)
 
-			configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+			configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 			require.NotNil(t, configured)
 			assert.Equal(t, tt.wantStatus, configured.Status)
 			assert.Equal(t, string(tt.wantReason), configured.Reason)
@@ -435,15 +427,15 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 	unpublished := testInstance()
 	unpublished.Status.Monitoring = nil
 	foreignPods := engineEndpoint()
-	foreignPods.PodSelector = map[string]string{monitoringv1alpha1.BindingInstanceLabel: "payments"}
+	foreignPods.PodSelector = map[string]string{monitoringv1.BindingInstanceLabel: "payments"}
 
 	tests := []struct {
 		name        string
-		binding     *monitoringv1alpha1.MonitoringBinding
-		destination *monitoringv1alpha1.MonitoringDestination
-		instance    *corev1alpha1.Instance
+		binding     *monitoringv1.MonitoringBinding
+		destination *monitoringv1.MonitoringDestination
+		instance    *oecorev1.Instance
 		wantStatus  metav1.ConditionStatus
-		wantReason  monitoringv1alpha1.ConfiguredReason
+		wantReason  monitoringv1.ConfiguredReason
 		wantMessage string
 	}{
 		{
@@ -451,7 +443,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			binding:     bindingWithConditions(rejectedCondition()),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionUnknown,
-			wantReason:  monitoringv1alpha1.ReasonRetained,
+			wantReason:  monitoringv1.ReasonRetained,
 			wantMessage: `keeping the PodMonitors while the binding is not accepted (DestinationNotFound: MonitoringDestination "otlp" not found)`,
 		},
 		{
@@ -460,7 +452,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			destination: testDestination(""),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionUnknown,
-			wantReason:  monitoringv1alpha1.ReasonRetained,
+			wantReason:  monitoringv1.ReasonRetained,
 			wantMessage: "keeping the PodMonitors while the binding is not accepted (not evaluated yet)",
 		},
 		{
@@ -468,7 +460,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			binding:     acceptedBinding(),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `get MonitoringDestination "otlp"`,
 		},
 		{
@@ -477,7 +469,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			destination: testDestination(`{"endpoint":"https://otlp.example.com:4317","interval":"often"}`),
 			instance:    testInstance(engineEndpoint()),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `MonitoringDestination otlp: interval "often" is not a Prometheus duration`,
 		},
 		{
@@ -486,7 +478,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			destination: testDestination(""),
 			instance:    testInstance(foreignPods),
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonRenderFailed,
+			wantReason:  monitoringv1.ReasonRenderFailed,
 			wantMessage: `component "engine": pod selector does not select core.openeverest.io/instance=orders`,
 		},
 		{
@@ -495,7 +487,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			destination: testDestination(""),
 			instance:    unpublished,
 			wantStatus:  metav1.ConditionFalse,
-			wantReason:  monitoringv1alpha1.ReasonEndpointNotServing,
+			wantReason:  monitoringv1.ReasonEndpointNotServing,
 			wantMessage: "Instance orders has not published monitoring sources yet",
 		},
 	}
@@ -514,7 +506,7 @@ func TestReconcileKeepsLivePodMonitorsItCannotRender(t *testing.T) {
 			res := reconcileBinding(t, c)
 
 			assert.Zero(t, res)
-			configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+			configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 			require.NotNil(t, configured)
 			assert.Equal(t, tt.wantStatus, configured.Status)
 			assert.Equal(t, string(tt.wantReason), configured.Reason)
@@ -539,23 +531,23 @@ func TestReconcileWithoutThePodMonitorCRD(t *testing.T) {
 	}
 	tests := []struct {
 		name        string
-		binding     *monitoringv1alpha1.MonitoringBinding
-		instance    *corev1alpha1.Instance
-		wantReason  monitoringv1alpha1.ConfiguredReason
+		binding     *monitoringv1.MonitoringBinding
+		instance    *oecorev1.Instance
+		wantReason  monitoringv1.ConfiguredReason
 		wantMessage string
 	}{
 		{
 			name:        "rejected by core",
 			binding:     bindingWithConditions(rejectedCondition()),
 			instance:    testInstance(engineEndpoint()),
-			wantReason:  monitoringv1alpha1.ReasonNotAccepted,
+			wantReason:  monitoringv1.ReasonNotAccepted,
 			wantMessage: `binding not accepted: DestinationNotFound: MonitoringDestination "otlp" not found`,
 		},
 		{
 			name:        "Instance publishes no endpoints",
 			binding:     acceptedBinding(),
 			instance:    testInstance(),
-			wantReason:  monitoringv1alpha1.ReasonEndpointNotServing,
+			wantReason:  monitoringv1.ReasonEndpointNotServing,
 			wantMessage: "Instance orders publishes no metrics endpoints",
 		},
 	}
@@ -567,7 +559,7 @@ func TestReconcileWithoutThePodMonitorCRD(t *testing.T) {
 			res := reconcileBinding(t, c)
 
 			assert.Zero(t, res)
-			configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+			configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 			require.NotNil(t, configured)
 			assert.Equal(t, string(tt.wantReason), configured.Reason)
 			assert.Equal(t, tt.wantMessage, configured.Message)
@@ -578,25 +570,25 @@ func TestReconcileWithoutThePodMonitorCRD(t *testing.T) {
 func TestReconcileIgnoresBindingsItDoesNotServe(t *testing.T) {
 	t.Parallel()
 
-	withMode := func(mode corev1alpha1.MonitoringExecutionMode) *monitoringv1alpha1.MonitoringBinding {
+	withMode := func(mode oecorev1.MonitoringExecutionMode) *monitoringv1.MonitoringBinding {
 		b := acceptedBinding()
 		b.Spec.ExecutionMode = mode
 		return b
 	}
 	ofOtherClass := acceptedBinding()
 	ofOtherClass.Spec.ClassRef = &common.ObjectRef{Name: "victoriametrics"}
-	ofOtherClass.Labels[monitoringv1alpha1.BindingClassLabel] = "victoriametrics"
+	ofOtherClass.Labels[monitoringv1.BindingClassLabel] = "victoriametrics"
 	ofOtherController := acceptedBinding()
 	ofOtherController.Spec.ClassRef = &common.ObjectRef{Name: "opentelemetry-other"}
-	ofOtherController.Labels[monitoringv1alpha1.BindingClassLabel] = "opentelemetry-other"
+	ofOtherController.Labels[monitoringv1.BindingClassLabel] = "opentelemetry-other"
 
 	tests := []struct {
 		name    string
-		binding *monitoringv1alpha1.MonitoringBinding
+		binding *monitoringv1.MonitoringBinding
 	}{
 		{
 			name:    "ProviderManaged binding of the class",
-			binding: withMode(corev1alpha1.MonitoringExecutionModeProviderManaged),
+			binding: withMode(oecorev1.MonitoringExecutionModeProviderManaged),
 		},
 		{
 			name:    "binding whose mode core has not resolved",
@@ -619,7 +611,7 @@ func TestReconcileIgnoresBindingsItDoesNotServe(t *testing.T) {
 			res := reconcileBinding(t, c)
 
 			assert.Zero(t, res)
-			assert.Nil(t, bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured))
+			assert.Nil(t, bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured))
 			assert.Empty(t, livePodMonitors(t, c))
 		})
 	}
@@ -638,8 +630,8 @@ func TestReconcilePrunesPodMonitorsOfComponentsNoLongerPublished(t *testing.T) {
 	reconcileBinding(t, c)
 	require.Len(t, livePodMonitors(t, c), 3)
 
-	publish := func(metrics ...corev1alpha1.MetricsEndpoint) {
-		in := &corev1alpha1.Instance{}
+	publish := func(metrics ...oecorev1.MetricsEndpoint) {
+		in := &oecorev1.Instance{}
 		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: testNamespace, Name: "orders"}, in))
 		in.Status.Monitoring.Sources.Metrics = metrics
 		require.NoError(t, c.Status().Update(t.Context(), in))
@@ -651,7 +643,7 @@ func TestReconcilePrunesPodMonitorsOfComponentsNoLongerPublished(t *testing.T) {
 	assert.Len(t, live, 2)
 	assert.Contains(t, live, testBindingName+"-engine")
 	assert.Contains(t, live, foreign.GetName(), "PodMonitors of other bindings are left alone")
-	configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+	configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 	require.NotNil(t, configured)
 	assert.Equal(t, "PodMonitors "+testBindingName+"-engine", configured.Message)
 
@@ -660,8 +652,8 @@ func TestReconcilePrunesPodMonitorsOfComponentsNoLongerPublished(t *testing.T) {
 	live = livePodMonitors(t, c)
 	assert.Len(t, live, 1)
 	assert.Contains(t, live, foreign.GetName())
-	configured = bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+	configured = bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 	require.NotNil(t, configured)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonEndpointNotServing), configured.Reason)
+	assert.Equal(t, string(monitoringv1.ReasonEndpointNotServing), configured.Reason)
 	assert.Equal(t, "Instance orders publishes no metrics endpoints", configured.Message)
 }

@@ -23,8 +23,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	common "github.com/openeverest/openeverest/v2/api/common/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	common "github.com/openeverest/openeverest/api/v2/common/v1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
 )
 
 const (
@@ -106,10 +106,10 @@ func targetAllocatorServiceAccount(destination string) string {
 
 // podMonitorSelectorFor selects the PodMonitors rendered for the
 // destination's bindings.
-func podMonitorSelectorFor(dst *monitoringv1alpha1.MonitoringDestination) map[string]string {
+func podMonitorSelectorFor(dst *monitoringv1.MonitoringDestination) map[string]string {
 	return map[string]string{
-		monitoringv1alpha1.BindingDestinationLabel: dst.Name,
-		monitoringv1alpha1.BindingClassLabel:       dst.Spec.ClassRef.Name,
+		monitoringv1.BindingDestinationLabel: dst.Name,
+		monitoringv1.BindingClassLabel:       dst.Spec.ClassRef.Name,
 	}
 }
 
@@ -119,7 +119,7 @@ func podMonitorSelectorFor(dst *monitoringv1alpha1.MonitoringDestination) map[st
 // to the destination. Credentials reach the collector as environment
 // variables referencing the destination's Secret; the controller never
 // reads it.
-func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinationParameters, opts collectorOptions) (*unstructured.Unstructured, error) { //nolint:funlen // renders one declarative collector spec
+func collectorFor(dst *monitoringv1.MonitoringDestination, params destinationParameters, opts collectorOptions) (*unstructured.Unstructured, error) { //nolint:funlen // renders one declarative collector spec
 	metricsExporterName, metricsExporter, err := exporterFor(
 		dst, params.Endpoint, params.Protocol, params.Headers, params.APIKeyHeader, params.Compression, params.insecureTransport(), false,
 	)
@@ -178,8 +178,8 @@ func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinat
 	u.SetName(collectorName(dst.Name))
 	u.SetNamespace(dst.Namespace)
 	u.SetLabels(map[string]string{
-		monitoringv1alpha1.BindingDestinationLabel: dst.Name,
-		monitoringv1alpha1.BindingClassLabel:       dst.Spec.ClassRef.Name,
+		monitoringv1.BindingDestinationLabel: dst.Name,
+		monitoringv1.BindingClassLabel:       dst.Spec.ClassRef.Name,
 	})
 	u.SetOwnerReferences([]metav1.OwnerReference{destinationOwner(dst)})
 	return u, nil
@@ -188,7 +188,7 @@ func collectorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinat
 // targetAllocatorFor renders the collector's target allocator: it discovers
 // only the destination's PodMonitors, only in the destination's namespace,
 // and drops endpoints that would read files from the collector pod.
-func targetAllocatorFor(dst *monitoringv1alpha1.MonitoringDestination, params destinationParameters, opts collectorOptions) map[string]any {
+func targetAllocatorFor(dst *monitoringv1.MonitoringDestination, params destinationParameters, opts collectorOptions) map[string]any {
 	selector := toAnyMap(podMonitorSelectorFor(dst))
 	interval := params.Interval
 	if interval == "" {
@@ -275,7 +275,7 @@ func collectorConfig(metricsExporterName string, metricsExporter map[string]any,
 }
 
 // exporterFor renders the OTLP exporter of the destination.
-func exporterFor(dst *monitoringv1alpha1.MonitoringDestination, endpoint string, protocol Protocol, destinationHeaders map[string]string, apiKeyHeader, compression string, insecure, logs bool) (string, map[string]any, error) {
+func exporterFor(dst *monitoringv1.MonitoringDestination, endpoint string, protocol Protocol, destinationHeaders map[string]string, apiKeyHeader, compression string, insecure, logs bool) (string, map[string]any, error) {
 	exporter := map[string]any{}
 	name := "otlp/destination"
 	suffix := "destination"
@@ -348,7 +348,7 @@ func authExtensionsFor(mode string) (map[string]any, []string) {
 
 // envFor maps the destination's credentials keys to the environment
 // variables the exporter configuration expands.
-func envFor(dst *monitoringv1alpha1.MonitoringDestination) []any {
+func envFor(dst *monitoringv1.MonitoringDestination) []any {
 	ref := dst.Spec.Authentication.CredentialsSecretRef
 	if ref == nil {
 		return nil
@@ -382,9 +382,9 @@ func caRef(tls *common.TLSConfig) *common.SecretKeyRef {
 	return tls.CA.SecretKeyRef
 }
 
-func destinationOwner(dst *monitoringv1alpha1.MonitoringDestination) metav1.OwnerReference {
+func destinationOwner(dst *monitoringv1.MonitoringDestination) metav1.OwnerReference {
 	return metav1.OwnerReference{
-		APIVersion: monitoringv1alpha1.GroupVersion.String(),
+		APIVersion: monitoringv1.GroupVersion.String(),
 		Kind:       "MonitoringDestination",
 		Name:       dst.Name,
 		UID:        dst.UID,
