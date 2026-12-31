@@ -16,6 +16,6 @@ sources:
 maintainers:
   - name: OpenEverest Contributors
 annotations:
-  openeverest.io/contract-version: "2.0.0-rc.1"
+  openeverest.io/contract-version: "2.0.0"
   openeverest.io/extension-type: monitoring
 # OpenEverest (controller + CRDs) must be installed before this chart.
