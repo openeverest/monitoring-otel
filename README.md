@@ -190,7 +190,7 @@ kind: Secret
 metadata: {name: grafana-cloud, namespace: team-a}
 stringData: {username: "123456", password: glc_...}
 ---
-apiVersion: monitoring.openeverest.io/v1alpha1
+apiVersion: monitoring.openeverest.io/v1
 kind: MonitoringDestination
 metadata: {name: grafana-cloud, namespace: team-a}
 spec:
@@ -205,7 +205,7 @@ spec:
 
 ## Prerequisites
 
-- OpenEverest `2.0.0-alpha.2` or later.
+- OpenEverest `2.0.0-rc.1` or later.
 - [cert-manager](https://cert-manager.io): the OpenTelemetry Operator webhook, and mTLS between
   each Target Allocator and its collector (`collector.targetAllocatorMTLS`, on by default), so
   Secrets referenced by PodMonitors (scrape basic auth, TLS CAs) can be handed to the collector.
@@ -223,7 +223,7 @@ The controller, collector and Target Allocator pods meet the Pod Security Standa
 ## Installation
 
 ```bash
-helm install monitoring-otel charts/monitoring-otel -n everest-system \
+helm install monitoring-otel charts/monitoring-otel -n openeverest-system \
   --set image.repository=<image> --set image.tag=<tag>
 kubectl get monitoringclass opentelemetry
 ```

@@ -27,8 +27,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
 )
 
 const (
@@ -37,9 +37,9 @@ const (
 )
 
 type publishedLogSource struct {
-	Namespace string                          `json:"namespace"`
-	Identity  corev1alpha1.MonitoringIdentity `json:"identity"`
-	Stream    corev1alpha1.LogStream          `json:"stream"`
+	Namespace string                      `json:"namespace"`
+	Identity  oecorev1.MonitoringIdentity `json:"identity"`
+	Stream    oecorev1.LogStream          `json:"stream"`
 }
 
 func logCollectorName(destination string) string {
@@ -54,7 +54,7 @@ func logAgentServiceAccount(destination string) string {
 // only the destination namespace's pod logs and forwards them over an
 // in-cluster OTLP connection to the destination's StatefulSet collector. The
 // node agent never receives destination credentials.
-func logCollectorFor(dst *monitoringv1alpha1.MonitoringDestination, sources []publishedLogSource, opts collectorOptions) *unstructured.Unstructured {
+func logCollectorFor(dst *monitoringv1.MonitoringDestination, sources []publishedLogSource, opts collectorOptions) *unstructured.Unstructured {
 	spec := map[string]any{
 		"mode":           "daemonset",
 		"serviceAccount": logAgentServiceAccount(dst.Name),
@@ -107,14 +107,14 @@ func logCollectorFor(dst *monitoringv1alpha1.MonitoringDestination, sources []pu
 	u.SetName(logCollectorName(dst.Name))
 	u.SetNamespace(dst.Namespace)
 	u.SetLabels(map[string]string{
-		monitoringv1alpha1.BindingDestinationLabel: dst.Name,
-		monitoringv1alpha1.BindingClassLabel:       dst.Spec.ClassRef.Name,
+		monitoringv1.BindingDestinationLabel: dst.Name,
+		monitoringv1.BindingClassLabel:       dst.Spec.ClassRef.Name,
 	})
 	u.SetOwnerReferences([]metav1.OwnerReference{destinationOwner(dst)})
 	return u
 }
 
-func logCollectorConfig(dst *monitoringv1alpha1.MonitoringDestination, sources []publishedLogSource) map[string]any {
+func logCollectorConfig(dst *monitoringv1.MonitoringDestination, sources []publishedLogSource) map[string]any {
 	labelKeys := logLabelKeys(sources)
 	receivers := map[string]any{}
 	processors := map[string]any{
@@ -160,7 +160,7 @@ func logCollectorConfig(dst *monitoringv1alpha1.MonitoringDestination, sources [
 	}
 }
 
-func filelogReceiver(namespace string, stream corev1alpha1.LogStream) map[string]any {
+func filelogReceiver(namespace string, stream oecorev1.LogStream) map[string]any {
 	operators := []any{
 		map[string]any{keyType: "container"},
 		map[string]any{
@@ -263,25 +263,25 @@ func logIdentityTransform(source publishedLogSource, labelKeys []string) map[str
 	}
 }
 
-func logAgentServiceAccountObject(dst *monitoringv1alpha1.MonitoringDestination) *corev1.ServiceAccount {
+func logAgentServiceAccountObject(dst *monitoringv1.MonitoringDestination) *corev1.ServiceAccount {
 	return &corev1.ServiceAccount{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "ServiceAccount"},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            logAgentServiceAccount(dst.Name),
 			Namespace:       dst.Namespace,
-			Labels:          map[string]string{monitoringv1alpha1.BindingDestinationLabel: dst.Name},
+			Labels:          map[string]string{monitoringv1.BindingDestinationLabel: dst.Name},
 			OwnerReferences: []metav1.OwnerReference{destinationOwner(dst)},
 		},
 	}
 }
 
-func logAgentRoleBinding(dst *monitoringv1alpha1.MonitoringDestination, clusterRole string) *rbacv1.RoleBinding {
+func logAgentRoleBinding(dst *monitoringv1.MonitoringDestination, clusterRole string) *rbacv1.RoleBinding {
 	return &rbacv1.RoleBinding{
 		TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: roleBindingKind},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            logAgentServiceAccount(dst.Name),
 			Namespace:       dst.Namespace,
-			Labels:          map[string]string{monitoringv1alpha1.BindingDestinationLabel: dst.Name},
+			Labels:          map[string]string{monitoringv1.BindingDestinationLabel: dst.Name},
 			OwnerReferences: []metav1.OwnerReference{destinationOwner(dst)},
 		},
 		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: clusterRole},

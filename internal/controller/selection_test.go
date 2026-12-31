@@ -23,8 +23,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
 )
 
 func TestDecodeInstanceParameters(t *testing.T) {
@@ -63,7 +63,7 @@ func TestSelectLogStreamsRequiresSensitiveTypeAcceptance(t *testing.T) {
 	t.Parallel()
 	instance := testInstance()
 	stream := mariaDBLogStream("mariadb/server", "audit")
-	instance.Status.Monitoring.Sources.Logs = []corev1alpha1.LogStream{stream}
+	instance.Status.Monitoring.Sources.Logs = []oecorev1.LogStream{stream}
 
 	tests := []struct {
 		name       string
@@ -97,7 +97,7 @@ func TestSelectLogStreamsRequiresSensitiveTypeAcceptance(t *testing.T) {
 func TestBindingCanSelectLogsOnly(t *testing.T) {
 	t.Parallel()
 	in := testInstance(engineEndpoint())
-	in.Status.Monitoring.Sources.Logs = []corev1alpha1.LogStream{mariaDBLogStream("mariadb/server")}
+	in.Status.Monitoring.Sources.Logs = []oecorev1.LogStream{mariaDBLogStream("mariadb/server")}
 	binding := acceptedBinding()
 	binding.Spec.Parameters = &runtime.RawExtension{Raw: []byte(`{"signals":["logs"]}`)}
 	c := newFakeClient(t, nil, testClass(), testDestination(""), in, loggingProvider(), binding)
@@ -105,7 +105,7 @@ func TestBindingCanSelectLogsOnly(t *testing.T) {
 	res := reconcileBinding(t, c)
 	assert.Zero(t, res)
 	assert.Empty(t, livePodMonitors(t, c))
-	configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+	configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 	require.NotNil(t, configured)
 	assert.Equal(t, metav1.ConditionTrue, configured.Status)
 	assert.Equal(t, "1 log stream", configured.Message)
@@ -114,29 +114,29 @@ func TestBindingCanSelectLogsOnly(t *testing.T) {
 func TestBindingReportsUnacceptedSensitiveLogs(t *testing.T) {
 	t.Parallel()
 	in := testInstance()
-	in.Status.Monitoring.Sources.Logs = []corev1alpha1.LogStream{mariaDBLogStream("mariadb/server", "audit")}
+	in.Status.Monitoring.Sources.Logs = []oecorev1.LogStream{mariaDBLogStream("mariadb/server", "audit")}
 	binding := acceptedBinding()
 	binding.Spec.Parameters = &runtime.RawExtension{Raw: []byte(`{"signals":["logs"]}`)}
 	c := newFakeClient(t, nil, testClass(), testDestination(""), in, loggingProvider(), binding)
 
 	reconcileBinding(t, c)
-	configured := bindingCondition(t, c, monitoringv1alpha1.MonitoringBindingConditionConfigured)
+	configured := bindingCondition(t, c, monitoringv1.MonitoringBindingConditionConfigured)
 	require.NotNil(t, configured)
 	assert.Equal(t, metav1.ConditionFalse, configured.Status)
-	assert.Equal(t, string(monitoringv1alpha1.ReasonEndpointNotServing), configured.Reason)
+	assert.Equal(t, string(monitoringv1.ReasonEndpointNotServing), configured.Reason)
 	assert.Contains(t, configured.Message, "accept sensitive log types to collect: audit")
 }
 
-func loggingProvider() *corev1alpha1.Provider {
-	return &corev1alpha1.Provider{
+func loggingProvider() *oecorev1.Provider {
+	return &oecorev1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "percona-xtradb-cluster"},
-		Spec: corev1alpha1.ProviderSpec{
-			Components: map[string]corev1alpha1.Component{"engine": {Type: "mariadb"}},
-			Monitoring: &corev1alpha1.ProviderMonitoring{ComponentTypes: map[string]corev1alpha1.MonitoringComponentType{
+		Spec: oecorev1.ProviderSpec{
+			Components: map[string]oecorev1.Component{"engine": {Type: "mariadb"}},
+			Monitoring: &oecorev1.ProviderMonitoring{ComponentTypes: map[string]oecorev1.MonitoringComponentType{
 				"mariadb": {
-					Logs: &corev1alpha1.MonitoringComponentLogs{
-						Source: corev1alpha1.LogsSourceNative,
-						Types: []corev1alpha1.MonitoringLogType{
+					Logs: &oecorev1.MonitoringComponentLogs{
+						Source: oecorev1.LogsSourceNative,
+						Types: []oecorev1.MonitoringLogType{
 							{Type: "mariadb/server"},
 							{Type: "audit", Sensitive: true},
 						},
@@ -147,13 +147,13 @@ func loggingProvider() *corev1alpha1.Provider {
 	}
 }
 
-func mariaDBLogStream(types ...string) corev1alpha1.LogStream {
-	return corev1alpha1.LogStream{
+func mariaDBLogStream(types ...string) oecorev1.LogStream {
+	return oecorev1.LogStream{
 		Component:   "engine",
 		Kind:        "mariadb",
-		PodSelector: map[string]string{monitoringv1alpha1.BindingInstanceLabel: "orders"},
+		PodSelector: map[string]string{monitoringv1.BindingInstanceLabel: "orders"},
 		Container:   "mariadb",
 		Types:       types,
-		Format:      corev1alpha1.LogFormatText,
+		Format:      oecorev1.LogFormatText,
 	}
 }

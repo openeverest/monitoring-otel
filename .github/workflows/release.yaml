@@ -108,7 +108,7 @@ jobs:
           \`\`\`bash
           helm install monitoring-otel \\
             oci://${REGISTRY}/${{ github.repository_owner }}/charts/monitoring-otel \\
-            --version ${VERSION} -n everest-system
+            --version ${VERSION} -n openeverest-system
           \`\`\`
           EOF
 

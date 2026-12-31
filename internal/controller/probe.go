@@ -29,7 +29,7 @@ import (
 	"github.com/prometheus/common/model"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
 )
 
 // collectorTelemetryPort is where the collector serves its own metrics; the
@@ -62,7 +62,7 @@ var rejectedErrorTypes = []string{"Unauthenticated", "PermissionDenied"} //nolin
 // exportProbe reads the exporter counters from a collector's telemetry URL.
 type exportProbe func(ctx context.Context, url string) (exportCounters, error)
 
-func collectorTelemetryURL(dst *monitoringv1alpha1.MonitoringDestination) string {
+func collectorTelemetryURL(dst *monitoringv1.MonitoringDestination) string {
 	return fmt.Sprintf("http://%s-collector-monitoring.%s.svc:%d/metrics", collectorName(dst.Name), dst.Namespace, collectorTelemetryPort)
 }
 

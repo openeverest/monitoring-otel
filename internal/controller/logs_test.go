@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
 )
 
 func TestLogCollectorForPublishedStream(t *testing.T) {
@@ -33,7 +33,7 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 	source := publishedLogSource{
 		Namespace: testNamespace,
 		Identity:  testIdentity(),
-		Stream: corev1alpha1.LogStream{
+		Stream: oecorev1.LogStream{
 			Component: "engine",
 			Kind:      "mariadb",
 			PodSelector: map[string]string{
@@ -42,7 +42,7 @@ func TestLogCollectorForPublishedStream(t *testing.T) {
 			},
 			Container:      "mariadb",
 			Types:          []string{"mariadb/server"},
-			Format:         corev1alpha1.LogFormatText,
+			Format:         oecorev1.LogFormatText,
 			MultilineStart: `^\d{4}-\d{2}-\d{2}`,
 		},
 	}

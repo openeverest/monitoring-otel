@@ -28,9 +28,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	corev1alpha1 "github.com/openeverest/openeverest/v2/api/core/v1alpha1"
-	monitoringv1alpha1 "github.com/openeverest/openeverest/v2/api/monitoring/v1alpha1"
-	"github.com/openeverest/openeverest/v2/provider-runtime/monitoring"
+	oecorev1 "github.com/openeverest/openeverest/api/v2/core/v1"
+	monitoringv1 "github.com/openeverest/openeverest/api/v2/monitoring/v1"
+	"github.com/openeverest/openeverest/provider-runtime/v2/monitoring"
 )
 
 const (
@@ -111,13 +111,13 @@ func (pm *podMonitor) toUnstructured() (*unstructured.Unstructured, error) {
 // A PodMonitor has a single pod selector, so all endpoints of a component
 // must select the same pods, and only pods of the bound Instance, since the
 // scrape carries that Instance's credentials.
-func podMonitorsFor(b *monitoringv1alpha1.MonitoringBinding, className string, sources *corev1alpha1.MonitoringSources, params destinationParameters) ([]*podMonitor, error) {
+func podMonitorsFor(b *monitoringv1.MonitoringBinding, className string, sources *oecorev1.MonitoringSources, params destinationParameters) ([]*podMonitor, error) {
 	var out []*podMonitor
 	byComponent := map[string]*podMonitor{}
 	for _, ep := range sources.Metrics {
-		if ep.PodSelector[monitoringv1alpha1.BindingInstanceLabel] != b.Spec.InstanceRef.Name {
+		if ep.PodSelector[monitoringv1.BindingInstanceLabel] != b.Spec.InstanceRef.Name {
 			return nil, fmt.Errorf("component %q: pod selector does not select %s=%s",
-				ep.Component, monitoringv1alpha1.BindingInstanceLabel, b.Spec.InstanceRef.Name)
+				ep.Component, monitoringv1.BindingInstanceLabel, b.Spec.InstanceRef.Name)
 		}
 		pm, ok := byComponent[ep.Component]
 		if !ok {
@@ -139,11 +139,11 @@ func podMonitorsFor(b *monitoringv1alpha1.MonitoringBinding, className string, s
 // podMonitorShell builds the PodMonitor for one component, owned by the
 // binding, without endpoints. Its labels are what the destination
 // collector's target allocator selects.
-func podMonitorShell(b *monitoringv1alpha1.MonitoringBinding, className string, ep corev1alpha1.MetricsEndpoint) *podMonitor {
+func podMonitorShell(b *monitoringv1.MonitoringBinding, className string, ep oecorev1.MetricsEndpoint) *podMonitor {
 	labels := map[string]string{
-		monitoringv1alpha1.BindingInstanceLabel:    b.Spec.InstanceRef.Name,
-		monitoringv1alpha1.BindingClassLabel:       className,
-		monitoringv1alpha1.BindingDestinationLabel: b.Spec.DestinationRef.Name,
+		monitoringv1.BindingInstanceLabel:    b.Spec.InstanceRef.Name,
+		monitoringv1.BindingClassLabel:       className,
+		monitoringv1.BindingDestinationLabel: b.Spec.DestinationRef.Name,
 	}
 	return &podMonitor{
 		TypeMeta: metav1.TypeMeta{APIVersion: podMonitorAPIVersion, Kind: podMonitorKind},
@@ -163,7 +163,7 @@ func podMonitorShell(b *monitoringv1alpha1.MonitoringBinding, className string, 
 }
 
 // podMetricsEndpointFor renders one scrape endpoint.
-func podMetricsEndpointFor(sources *corev1alpha1.MonitoringSources, ep corev1alpha1.MetricsEndpoint, params destinationParameters) (podMetricsEndpoint, error) {
+func podMetricsEndpointFor(sources *oecorev1.MonitoringSources, ep oecorev1.MetricsEndpoint, params destinationParameters) (podMetricsEndpoint, error) {
 	endpoint := podMetricsEndpoint{
 		Path:        ep.Path,
 		Scheme:      ep.Scheme,
@@ -201,7 +201,7 @@ func podMetricsEndpointFor(sources *corev1alpha1.MonitoringSources, ep corev1alp
 		}
 	}
 	if ep.Auth != nil {
-		i := slices.IndexFunc(sources.Credentials, func(c corev1alpha1.MonitoringCredential) bool {
+		i := slices.IndexFunc(sources.Credentials, func(c oecorev1.MonitoringCredential) bool {
 			return c.Profile == ep.Auth.CredentialProfile
 		})
 		if i < 0 {
@@ -209,8 +209,8 @@ func podMetricsEndpointFor(sources *corev1alpha1.MonitoringSources, ep corev1alp
 		}
 		secret := corev1.LocalObjectReference{Name: sources.Credentials[i].SecretRef.Name}
 		endpoint.BasicAuth = &basicAuth{
-			Username: corev1.SecretKeySelector{LocalObjectReference: secret, Key: corev1alpha1.CredentialSecretKeyUsername},
-			Password: corev1.SecretKeySelector{LocalObjectReference: secret, Key: corev1alpha1.CredentialSecretKeyPassword},
+			Username: corev1.SecretKeySelector{LocalObjectReference: secret, Key: oecorev1.CredentialSecretKeyUsername},
+			Password: corev1.SecretKeySelector{LocalObjectReference: secret, Key: oecorev1.CredentialSecretKeyPassword},
 		}
 	}
 	return endpoint, nil
@@ -220,7 +220,7 @@ func podMetricsEndpointFor(sources *corev1alpha1.MonitoringSources, ep corev1alp
 // an arbitrary target label such as __address__ would redirect the scrape.
 // A multi-target probe (params.target) moves the probed target into the
 // instance label so each target is its own series.
-func relabelingsFor(identity corev1alpha1.MonitoringIdentity, ep corev1alpha1.MetricsEndpoint) []relabelConfig {
+func relabelingsFor(identity oecorev1.MonitoringIdentity, ep oecorev1.MetricsEndpoint) []relabelConfig {
 	labels := map[string]string{"openeverest_component": ep.Component, "openeverest_kind": ep.Kind}
 	for _, k := range []string{"openeverest_instance", "openeverest_namespace", "openeverest_provider", "k8s_cluster_id"} {
 		if v, ok := identity.Labels[k]; ok {
