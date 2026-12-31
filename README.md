@@ -25,6 +25,7 @@ provider-specific.
 
 | monitoring-otel | OpenEverest | OpenTelemetry Operator |
 |---|---|---|
+| `0.2.x` | `2.0.0-rc.1` | `v0.162` or later |
 | `0.1.x` | `2.0.0-alpha.2` | `v0.162` or later |
 
 The chart and its `MonitoringClass` carry the annotation `openeverest.io/contract-version`, the
