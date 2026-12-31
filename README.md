@@ -25,6 +25,7 @@ provider-specific.
 
 | monitoring-otel | OpenEverest | OpenTelemetry Operator |
 |---|---|---|
+| `0.3.x` | `2.0.0` | `v0.162` or later |
 | `0.2.x` | `2.0.0-rc.1` | `v0.162` or later |
 | `0.1.x` | `2.0.0-alpha.2` | `v0.162` or later |
 
@@ -206,7 +207,7 @@ spec:
 
 ## Prerequisites
 
-- OpenEverest `2.0.0-rc.1` or later.
+- OpenEverest `2.0.0` or later.
 - [cert-manager](https://cert-manager.io): the OpenTelemetry Operator webhook, and mTLS between
   each Target Allocator and its collector (`collector.targetAllocatorMTLS`, on by default), so
   Secrets referenced by PodMonitors (scrape basic auth, TLS CAs) can be handed to the collector.
